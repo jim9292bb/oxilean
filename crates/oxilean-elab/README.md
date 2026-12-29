@@ -129,11 +129,13 @@ told apart by type (`admit::AdmitReason`, read off the declaration's final term 
   name (or the `example` keyword) when the declaration has no error;
 - a failing step or unsolved goals: the errors are reported as above and the block is admitted
   (`proof_failed`; no second message, as in Lean);
-- a `by` block whose steps all succeeded and left no goal: the tactic engine builds no proof
-  terms yet, so the proof is admitted (`without_term`) with ONE diagnostic of OxiLean's own,
-  `DiagnosticCause::Unverified` ("the tactic proof ran to the end but was not checked by the
-  kernel …"), a warning (a decision procedure's certificate, from omega, linarith, polyrith, is
-  still reconstructed into a checked term where it can be).
+- a solved `by` block without a checked proof term is admitted (`without_term`) with
+  `DiagnosticCause::Unverified`. Decision procedures may supply checked certificates.
+
+This fork supports [opt-in proof reconstruction](../../tools/implis/README.md).
+Use `frontend::proof_environment()`, set `FrontendOptions::build_tactic_proofs`
+to true and keep kernel checking on. The optional classical prelude derives
+excluded middle and double negation from choice and propositional extensionality.
 
 `DeclStatus::Checked` stays reserved for declarations the kernel checked in full.
 `FileElab::admitted_counts()` gives the counts per reason, and `FileElab::first_blocker()` is the

@@ -1,5 +1,7 @@
 # OxiLean
 
+> **Fork feature** · [Checked tactic proofs for all 14 Robo Implis reference scripts](tools/implis/README.md). Run `cargo test -p oxilean-elab --test implis` or use `oxilean check --tactic-proofs FILE`. The new WebAssembly entry point is `checkTacticProof(statement, script)`.
+
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.89%2B-orange.svg)](https://www.rust-lang.org/)
 [![Docs.rs](https://docs.rs/oxilean-kernel/badge.svg)](https://docs.rs/oxilean-kernel)
@@ -57,7 +59,7 @@ OxiLean is also a **memory-safe, high-performance Interactive Theorem Prover (IT
 - **1.55M+ lines of Rust** across 6,816 source files and 21 crates
 - **35,735 tests passing** -- comprehensive test suite with zero warnings (137 ignored)
 - **WASM support** -- Runs in the browser with no server required; on npm as [`@cooljapan/oxilean`](https://www.npmjs.com/package/@cooljapan/oxilean) ([usage](#wasm--npm))
-- **Tactics** -- `oxilean check`, `oxilean lsp` and `oxilean-tui` run `intro`, `apply`, `exact`, `cases`, `induction`, `rw` and the other tactics listed in [What OxiLean elaborates today](#what-oxilean-elaborates-today); every other tactic is the named outcome `unsupported tactic: X`. Tactics build no proof terms yet: a tactic proof that runs to the end is admitted (as Lean admits `sorry`), and `oxilean check`, the build and `oxilake check` fail on it with "unverified proof", while the user's own `sorry` only warns, as in Lean
+- **Tactics** -- `oxilean check`, `oxilean lsp` and `oxilean-tui` run `intro`, `apply`, `exact`, `cases`, `induction`, `rw` and the other tactics listed in [What OxiLean elaborates today](#what-oxilean-elaborates-today); every other tactic is the named outcome `unsupported tactic: X`. By default a tactic proof without a checked term is admitted. Use [proof reconstruction](tools/implis/README.md) to check supported scripts and reject admissions in this fork.
 - **Terminal infoview** -- [`oxilean-tui`](crates/oxilean-tui/README.md) shows the proof under the cursor (every tactic step with its goals before and after, the step that failed and why) beside any editor, standalone or following `oxilean lsp`; its protocol crate is [`oxilean-infoview`](crates/oxilean-infoview/README.md)
 - **Interactive REPL** -- Theorem proving from the command line
 - **oxilean-verify** -- Independent Lean 4 proof checker over lean4export files ("Kernel in a Tab"); it has re-checked the Lean proof of the Riemann Hypothesis ([report](riemann_verified.en.md))

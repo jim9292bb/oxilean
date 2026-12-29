@@ -12,7 +12,10 @@ from pathlib import Path
 
 pin = "5e0a13ebf20bab4f1322964bcb28d731bae6d1f4"
 root = Path(sys.argv[1] if len(sys.argv) > 1 else "Robo")
-if subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip() != pin:
+if (
+    subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
+    != pin
+):
     sys.exit(f"expected hhu-adam/Robo at {pin}")
 
 
@@ -65,11 +68,16 @@ def clean(s):
     return "".join(buf)
 
 
+def tactics(source, kind):
+    m = re.search(rf"^{kind} +(.+)$", source, re.MULTILINE)
+    return m[1].split() if m else []
+
+
 cases = []
 for p in sorted((root / "Game/Levels/Implis").glob("*.lean")):
-    s = clean(p.read_text())
-    n = re.search(r"^Level +(\d+)", s, re.M)[1]
-    st = re.search(r"^Statement\b(.*?):=\s*by\b", s, re.M | re.S)
+    s = clean(p.read_text(encoding="utf-8"))
+    n = re.search(r"^Level +(\d+)", s, re.MULTILINE)[1]
+    st = re.search(r"^Statement\b(.*?):=\s*by\b", s, re.MULTILINE | re.DOTALL)
     hdr = " ".join(st.group(1).split())
     hdr = re.sub(r"^[^:({\[⦃\s]+", "", hdr, count=1).strip()
     tail = s[st.end() :].splitlines()
@@ -91,18 +99,17 @@ for p in sorted((root / "Game/Levels/Implis").glob("*.lean")):
         if line.lstrip().startswith("Hint"):
             continue
         proof.append(line.rstrip())
-    def tactics(kind):
-        m = re.search(rf"^{kind} +(.+)$", s, re.M)
-        return m[1].split() if m else []
 
-    cases.append({
-        "level": int(n),
-        "file": p.name,
-        "statement": hdr,
-        "proof": "\n".join(proof),
-        "only": tactics("OnlyTactic"),
-        "disabled": tactics("DisabledTactic"),
-    })
+    cases.append(
+        {
+            "level": int(n),
+            "file": p.name,
+            "statement": hdr,
+            "proof": "\n".join(proof),
+            "only": tactics(s, "OnlyTactic"),
+            "disabled": tactics(s, "DisabledTactic"),
+        }
+    )
 
 if [c["level"] for c in cases] != list(range(1, 15)):
     sys.exit("expected all 14 levels in order")

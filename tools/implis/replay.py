@@ -39,14 +39,29 @@ elab "#compareTypes " a:ident b:ident : command => liftTermElabM do
 
 
 def source(cases):
-    return "\n\n".join(
-        f'theorem robo{c["level"]} {c["statement"]} := by\n{c["proof"]}' for c in cases
-    ) + "\n"
+    return (
+        "\n\n".join(
+            f"theorem robo{c['level']} {c['statement']} := by\n{c['proof']}"
+            for c in cases
+        )
+        + "\n"
+    )
 
 
 def export(src):
-    cmd = ["cargo", "run", "-p", "oxilean-elab", "--example", "proof_dump", "--", "--classical"]
-    out = subprocess.run(cmd, cwd=ROOT, input=src, text=True, stdout=subprocess.PIPE, check=True)
+    cmd = [
+        "cargo",
+        "run",
+        "-p",
+        "oxilean-elab",
+        "--example",
+        "proof_dump",
+        "--",
+        "--classical",
+    ]
+    out = subprocess.run(
+        cmd, cwd=ROOT, input=src, text=True, stdout=subprocess.PIPE, check=True
+    )
     return json.loads(out.stdout)
 
 
@@ -54,8 +69,10 @@ def corpus(cases, proofs, reference):
     # Namespace just the three helper references to prove their actual bodies,
     # instead of silently substituting Lean's library implementations of them.
     lines = [REFERENCE] if reference else []
-    lines.append("set_option linter.unusedVariables false")
-    expected = [*HELPERS, *(f'robo{c["level"]}' for c in cases)]
+    lines.extend(
+        ["set_option autoImplicit false", "set_option linter.unusedVariables false"]
+    )
+    expected = [*HELPERS, *(f"robo{c['level']}" for c in cases)]
     if [p["name"] for p in proofs] != expected:
         raise ValueError("expected all helper proofs and 14 level proofs, in order")
     axioms = {}
@@ -63,31 +80,43 @@ def corpus(cases, proofs, reference):
         original = p["name"]
         name = HELPERS.get(original, "checked_" + original)
         level = None if original in HELPERS else int(original[4:])
-        allowed = CLASSICAL if level is None or level >= 12 else ["propext"] if level == 8 else []
+        allowed = (
+            CLASSICAL
+            if level is None or level >= 12
+            else ["propext"]
+            if level == 8
+            else []
+        )
         if p["axioms"] != allowed:
             raise ValueError(f"unexpected dependencies for {name}")
         body = p["term"]
         for old, new in HELPERS.items():
             body = re.sub(r"@" + re.escape(old) + r"(?=[ )]|$)", "@" + new, body)
-        lines.append(f'theorem {name} : {p["ty"]} := {body}\n#print axioms {name}')
+        lines.append(f"theorem {name} : {p['ty']} := {body}\n#print axioms {name}")
         axioms[name] = allowed
         if level is not None:
             # All 14 headers have binders followed by " : " and a binder-free goal.
             binders, target = cases[level - 1]["statement"].rsplit(" : ", 1)
-            lines.append(f'example : {p["ty"]} = (∀ {binders}, {target}) := rfl')
+            lines.append(f"example : {p['ty']} = (∀ {binders}, {target}) := rfl")
     if reference:
         # Declare the original tactic proofs last, so none can justify an export.
         lines.append(source(cases))
         for level in range(1, 15):
-            lines.append(f"#compareTypes robo{level} checked_robo{level}\n#print axioms robo{level}")
+            lines.append(
+                f"#compareTypes robo{level} checked_robo{level}\n#print axioms robo{level}"
+            )
             axioms[f"robo{level}"] = sorted(
-                [*CLASSICAL, "Quot.sound"] if level >= 12 else axioms[f"checked_robo{level}"]
+                [*CLASSICAL, "Quot.sound"]
+                if level >= 12
+                else axioms[f"checked_robo{level}"]
             )
     return "\n\n".join(lines) + "\n", axioms
 
 
 def validate(lean, file, expected, reference):
-    out = subprocess.run([lean, "--json", str(file)], text=True, stdout=subprocess.PIPE)
+    out = subprocess.run(
+        [lean, "--json", str(file)], text=True, stdout=subprocess.PIPE, check=False
+    )
     messages = [json.loads(line) for line in out.stdout.splitlines()]
     for msg in messages:
         if msg["severity"] != "information":
@@ -99,10 +128,15 @@ def validate(lean, file, expected, reference):
     matches = set()
     for msg in messages:
         text = msg["data"]
-        m = re.fullmatch(r"'([^']+)' (?:does not depend on any axioms|depends on axioms: \[(.*)\])", text)
+        m = re.fullmatch(
+            r"'([^']+)' (?:does not depend on any axioms|depends on axioms: \[(.*)\])",
+            text,
+        )
         if m:
             deps = m[2].split(", ") if m[2] else []
-            actual[m[1]] = sorted("Classical.choice" if d == "choice" else d for d in deps)
+            actual[m[1]] = sorted(
+                "Classical.choice" if d == "choice" else d for d in deps
+            )
         if text.startswith("same type: "):
             matches.add(text.removeprefix("same type: "))
     if actual != expected:
@@ -127,13 +161,22 @@ def main():
     src = source(cases)
     proofs = export(src)
     (args.out / "tactics.lean").write_text(src, encoding="utf-8")
-    (args.out / "proofs.json").write_text(json.dumps(proofs, indent=2) + "\n", encoding="utf-8")
+    (args.out / "proofs.json").write_text(
+        json.dumps(proofs, indent=2) + "\n", encoding="utf-8"
+    )
     code, expected = corpus(cases, proofs, args.reference)
     file = args.out / ("WithReferences.lean" if args.reference else "Standalone.lean")
     file.write_text(code, encoding="utf-8")
     actual = validate(args.lean, file, expected, args.reference)
-    result = {"lean": version, "levels": 14, "references": args.reference, "axioms": actual}
-    file.with_suffix(".json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    result = {
+        "lean": version,
+        "levels": 14,
+        "references": args.reference,
+        "axioms": actual,
+    }
+    file.with_suffix(".json").write_text(
+        json.dumps(result, indent=2) + "\n", encoding="utf-8"
+    )
     print(f"14/14 proof terms, original propositions and axiom sets verified in {file}")
     if args.reference:
         print("14/14 original tactic proofs verified and compared by Lean.Meta.isDefEq")
