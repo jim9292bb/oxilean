@@ -82,7 +82,7 @@ impl AutoBoundImplicitInfo {
             name: name.to_string(),
             looks_like_type_var: is_greek_letter(first)
                 || (first.is_uppercase() && name.len() == 1),
-            looks_like_prop_var: matches!(first, 'P' | 'Q' | 'R') && name.len() == 1,
+            looks_like_prop_var: matches!(first, 'P'..='R') && name.len() == 1,
             looks_like_term_var: first.is_lowercase() && name.len() == 1,
         }
     }

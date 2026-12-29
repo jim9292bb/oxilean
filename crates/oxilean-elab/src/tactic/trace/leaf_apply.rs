@@ -368,13 +368,13 @@ impl Walker<'_, '_> {
         if !el.holes.is_empty() || el.natural_holes != 0 || !el.placeholders.is_empty() {
             out.proof = None;
         }
-        let mut at = out.num_goals() - (state.num_goals() - 1);
-        for (_, hole_ty, name) in &el.holes {
+        let at = out.num_goals() - (state.num_goals() - 1);
+        let holes = el.holes.iter().map(|(_, hole_ty, name)| {
             let mut g = with_target(&goal, hole_ty.clone());
             set_tag(&mut g, name.clone());
-            out.goals.insert(at, g);
-            at += 1;
-        }
+            g
+        });
+        out.goals.splice(at..at, holes);
         Ok(out)
     }
 

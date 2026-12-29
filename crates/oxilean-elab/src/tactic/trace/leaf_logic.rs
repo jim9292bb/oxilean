@@ -249,6 +249,19 @@ impl Walker<'_, '_> {
             let slots = vec![(u, flipped.mvar_id)];
             (vec![flipped], template, slots)
         };
+        // Both directions of Iff.intro refer to each child. Bind its proof
+        // once, otherwise n consecutive symm steps print 2^n copies of it.
+        let mut template = template;
+        if iff {
+            for ((id, _), g) in slots.iter().zip(&goals).rev() {
+                template = Expr::Let(
+                    Name::str("iffProof"),
+                    Node::new(g.target.clone()),
+                    Node::new(Expr::FVar(*id)),
+                    Node::new(abstract_expr(&template, *id)),
+                );
+            }
+        }
         let mut out = replace_main(state, goals);
         out.record_proof(goal, || {
             Some(Recipe::Fill {

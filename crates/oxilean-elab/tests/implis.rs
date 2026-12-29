@@ -182,3 +182,25 @@ fn logic_tactics_are_general_and_fail_closed() {
         }
     }
 }
+
+#[test]
+fn repeated_iff_steps_share_each_child_proof() {
+    let pristine = proof_environment().unwrap();
+    for step in ["symm; ", "trans P; rfl; "] {
+        let mut env = pristine.clone();
+        let script = step.repeat(12);
+        let src = format!("theorem trial (P Q : Prop) (h : P ↔ Q) : P ↔ Q := by {script}exact h");
+        let file = elaborate_source(&src, &mut env, &opts(false));
+        assert_eq!(
+            file.decls[0].status,
+            DeclStatus::Checked,
+            "{src}: {:?}",
+            file.diagnostics
+        );
+        let info = env.find(&Name::str("trial")).unwrap();
+        let exported =
+            oxilean_elab::frontend::export_proof(&pristine, info.ty(), info.value().unwrap())
+                .unwrap();
+        assert!(exported.term.len() < 6000, "expanded repeated {step}");
+    }
+}
