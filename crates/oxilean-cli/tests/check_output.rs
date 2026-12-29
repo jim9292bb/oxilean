@@ -8,6 +8,10 @@ use std::process::Command;
 /// Writes `source` to a fresh file below the temporary directory and runs `oxilean check` on it:
 /// whether it succeeded, its standard output, and the path it printed.
 fn check(stem: &str, source: &str) -> (bool, String, String) {
+    check_with_flags(stem, source, &[])
+}
+
+fn check_with_flags(stem: &str, source: &str, flags: &[&str]) -> (bool, String, String) {
     let dir: PathBuf = std::env::temp_dir().join(format!(
         "oxilean_check_output_{}_{stem}",
         std::process::id()
@@ -17,6 +21,7 @@ fn check(stem: &str, source: &str) -> (bool, String, String) {
     std::fs::write(&path, source).expect("write the input");
     let out = Command::new(env!("CARGO_BIN_EXE_oxilean"))
         .arg("check")
+        .args(flags)
         .arg(&path)
         .output()
         .expect("failed to run oxilean binary");
@@ -87,4 +92,28 @@ fn a_warning_is_printed_with_its_place_and_does_not_fail() {
             "✓ File checked successfully".to_string(),
         ]
     );
+}
+
+#[test]
+fn tactic_proof_mode_checks_scripts_and_rejects_admissions() {
+    let proof =
+        "theorem em (P : Prop) : ¬P ∨ P := by by_cases h : P; right; exact h; left; exact h";
+    let flags = &["--tactic-proofs"];
+    let (ok, stdout, _) = check_with_flags("checked_tactics", proof, flags);
+    assert!(ok, "{stdout}");
+    assert!(!check("no_tactic_terms", proof).0);
+    for (stem, input) in [
+        ("sorry", "theorem trial : False := by sorry"),
+        ("unsolved", "theorem trial (P : Prop) : P → P := by intro p"),
+        (
+            "incorrect",
+            "theorem trial (P Q : Prop) (h : P) : Q := by exact h",
+        ),
+    ] {
+        let (ok, stdout, _) = check_with_flags(stem, input, flags);
+        assert!(
+            !ok && !stdout.contains("checked successfully"),
+            "{input} {stdout}"
+        );
+    }
 }

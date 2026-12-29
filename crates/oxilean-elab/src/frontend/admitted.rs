@@ -28,7 +28,7 @@ impl fmt::Display for SorryUse {
 impl std::error::Error for SorryUse {}
 
 /// A declaration with a tactic proof that ran to the end but that the kernel did not check,
-/// because OxiLean's tactics do not build proof terms yet ([`AdmitReason::TacticWithoutTerm`]).
+/// because no proof term was available ([`AdmitReason::TacticWithoutTerm`]).
 /// No counterpart in Lean.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnverifiedProof {
@@ -380,10 +380,12 @@ pub(super) fn push_admitted_diagnostics(
         let cause = UnverifiedProof {
             blocks: ranges(AdmitReason::TacticWithoutTerm),
         };
-        push(
-            DiagnosticCause::Unverified(cause.clone()),
-            format!("unverified proof: {cause}"),
-        );
+        let message = if crate::admit::session::build_tactic_proofs() {
+            "unverified proof: could not reconstruct and check this tactic block".to_string()
+        } else {
+            format!("unverified proof: {cause}")
+        };
+        push(DiagnosticCause::Unverified(cause), message);
     }
     if reasons.unimplemented {
         let mut what: Vec<crate::admit::Placeholder> =

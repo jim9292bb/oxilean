@@ -27,8 +27,8 @@ pub type CommandResult<T> = Result<T, CommandError>;
 ///
 /// `oxilean check` promises verification, so it follows the frontend's one rule for that
 /// ([`oxilean_elab::frontend::FileElab::first_blocker`]): it fails on the first error, and on a
-/// declaration whose tactic proof ran to the end but was not checked by the kernel (OxiLean's
-/// tactics build no proof terms yet), whichever comes first in the source. A file whose only
+/// declaration whose tactic proof ran to the end but was not checked by the kernel,
+/// whichever comes first in the source. A file whose only
 /// admitted proofs are the user's own `sorry` passes, as in Lean (with Lean's warning, which
 /// this command does not print).
 #[allow(dead_code)]
@@ -60,8 +60,21 @@ pub fn check_source_in(
 /// 1, column from 0 in characters), an information message as its text alone. When the file
 /// fails on a declaration that uses an unverified proof (no diagnostic of its own), that is
 /// printed as an error at the declaration.
-pub fn check_report(file_name: &str, source: &str) -> (String, CommandResult<()>) {
-    let (mut env, failures) = frontend::environment(EnvSetup::Prelude);
+/// With `--tactic-proofs`, also reconstruct supported tactic proofs and
+/// reject a file with any admissions, including the user's own `sorry`.
+pub fn check_report(
+    file_name: &str,
+    source: &str,
+    tactic_proofs: bool,
+) -> (String, CommandResult<()>) {
+    let (mut env, failures) = if tactic_proofs {
+        match frontend::proof_environment() {
+            Ok(env) => (env, Vec::new()),
+            Err(e) => return (format!("error: {e}\n"), Err(CommandError::general(e))),
+        }
+    } else {
+        frontend::environment(EnvSetup::Prelude)
+    };
     let mut text = String::new();
     for (helper, err) in &failures {
         text.push_str(&format!(
@@ -72,6 +85,7 @@ pub fn check_report(file_name: &str, source: &str) -> (String, CommandResult<()>
     // printed, as Lean prints them all; the file fails on the first blocker as before.
     let mut opts = FrontendOptions::check_command();
     opts.stop_at_first_error = false;
+    opts.build_tactic_proofs = tactic_proofs;
     let file = frontend::elaborate_source(source, &mut env, &opts);
     for diag in &file.diagnostics {
         let (line, column) = line_column(source, diag.bytes.start);
@@ -84,6 +98,11 @@ pub fn check_report(file_name: &str, source: &str) -> (String, CommandResult<()>
         ));
     }
     let result = match file.first_blocker() {
+        None if tactic_proofs && file.decls.iter().any(|d| !d.admitted.is_empty()) => {
+            let message = "--tactic-proofs requires a file without admissions";
+            text.push_str(&format!("{file_name}: error: {message}\n"));
+            Err(CommandError::general(message.to_string()))
+        }
         None => Ok(()),
         Some(blocker) => {
             let message = check_blocker_message(&file, &blocker);

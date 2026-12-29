@@ -21,6 +21,9 @@ oxilean help
 # Check a file
 oxilean check file.oxilean
 
+# Build supported tactic proofs and reject admissions in this fork
+oxilean check --tactic-proofs file.lean
+
 # Start interactive REPL (also the default with no arguments)
 oxilean repl
 
@@ -39,6 +42,7 @@ oxilean playground
 | Command | Status | Description |
 |---------|--------|-------------|
 | `check <file>` | Implemented | Type-check an `.oxilean` source file |
+| `check --tactic-proofs <file>` | Opt-in | [Build tactic proofs](../../tools/implis/README.md) and fail on admissions including `sorry` |
 | `repl` | Implemented | Interactive proof REPL (default with no arguments) |
 | `lsp` / `serve` / `--lsp` | Implemented | Language server on stdio, with the infoview side channel |
 | `playground` | Implemented | Static-file server for the wasm playground (pure `std::net`) |
@@ -47,7 +51,7 @@ oxilean playground
 
 Language server options: `--no-infoview` starts it without the side channel, `--infoview-dir DIR` writes the server's discovery record into DIR (default: `$OXILEAN_INFOVIEW_DIR`, else the per-user runtime directory; one record per server, so several editor windows each have theirs), `--verbose` logs the side channel (the endpoint and its kind, the record, the editor's answers to `window/showDocument`) to stderr. The side channel listens on a Unix socket; when it cannot (the socket path is too long, binding fails, a system without Unix sockets) it falls back to TCP on 127.0.0.1, says so on stderr and to the user (`window/showMessage`), and serves a TCP client only after it presented the secret of the server's discovery record (mode 0600); `oxilean-tui --attach` reads it from there. An existing `--infoview-dir` that other users can open is refused (the server never changes its mode). Every side-channel client has a bounded queue, so a client that stops reading cannot make the server grow. A `navigate` of a client is shown in the editor only for a `file:` URI of an open document or of a file inside a workspace folder; any other URI gets an error and no request reaches the editor. Nothing but LSP frames is written to stdout; a side channel that cannot start is reported on stderr and the server runs without it. Editor setup (VS Code extension in `src/lsp/editor/vscode/`, Neovim): see [docs/FAQ.md](../../docs/FAQ.md#ide-integration).
 
-Admitted proofs: `check` and the build step promise verification, so they follow the frontend's one rule (`FileElab::first_blocker`): they fail on the first error and on a declaration whose tactic proof ran to the end but was not checked by the kernel (`Unverified proof: …`; OxiLean's tactics build no proof terms yet), or that uses one; a file whose only admitted proofs are the user's own `sorry` passes, as in Lean. The language server shows Lean's warning "declaration uses `sorry`" and OxiLean's "unverified proof: …" as warnings at the declaration's name and never fails on them; admitted declarations stay visible to the commands after them.
+By default, `check` and the build step promise verification, so they follow the frontend's one rule (`FileElab::first_blocker`): they fail on the first error and on a declaration whose tactic proof ran to the end but was not checked by the kernel (`Unverified proof: …`), or that uses one; a file whose only admitted proofs are the user's own `sorry` passes, as in Lean. The language server shows Lean's warning "declaration uses `sorry`" and OxiLean's "unverified proof: …" as warnings at the declaration's name and never fails on them; admitted declarations stay visible to the commands after them.
 
 The crate also contains build, bench, doc, format, export, watch and project-init modules, with a `CliCommand` parser and help table for them; these are not yet dispatched by the `oxilean` binary's entry point (`src/main/functions.rs`).
 

@@ -41,13 +41,14 @@ pub fn cli_main() {
         run_repl();
     } else {
         match args[1].as_str() {
-            "check" => {
-                if args.len() < 3 {
-                    eprintln!("Usage: oxilean check <file>");
+            "check" => match &args[2..] {
+                [flag, path] if flag == "--tactic-proofs" => check_file(path, true),
+                [path, ..] if path != "--tactic-proofs" => check_file(path, false),
+                _ => {
+                    eprintln!("Usage: oxilean check [--tactic-proofs] <file>");
                     process::exit(1);
                 }
-                check_file(&args[2]);
-            }
+            },
             "repl" => run_repl(),
             "lsp" | "serve" | "--lsp" => {
                 let options = match crate::lsp::server::ServerOptions::from_args(&args[2..]) {
@@ -73,7 +74,7 @@ pub fn cli_main() {
             arg if dispatch_kind(arg) == Some(InfoAction::Version) => print_version(),
             arg if dispatch_kind(arg) == Some(InfoAction::Help) => print_help(),
             _ => {
-                check_file(&args[1]);
+                check_file(&args[1], false);
             }
         }
     }
@@ -85,11 +86,11 @@ fn run_repl() {
         process::exit(1);
     }
 }
-pub fn check_file(path: &str) {
+fn check_file(path: &str, tactic_proofs: bool) {
     match fs::read_to_string(path) {
         Ok(contents) => {
             // Every diagnostic, once, as Lean's command line prints them.
-            let (report, result) = crate::commands::check_report(path, &contents);
+            let (report, result) = crate::commands::check_report(path, &contents, tactic_proofs);
             print!("{report}");
             match result {
                 Ok(()) => println!("✓ File checked successfully"),
@@ -113,6 +114,7 @@ fn print_help() {
     println!("  oxilean                 Start REPL");
     println!("  oxilean <file>          Check a file");
     println!("  oxilean check <file>    Check a file");
+    println!("  oxilean check --tactic-proofs <file>    Build tactic proofs and reject admissions");
     println!("  oxilean repl            Start REPL");
     println!("  oxilean lsp             Start LSP server (stdio transport)");
     println!("  oxilean serve           Start LSP server (alias for lsp; also --lsp)");
