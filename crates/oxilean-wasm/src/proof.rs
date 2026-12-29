@@ -5,9 +5,10 @@
 //! stored value in the original environment against the original statement.
 
 use oxilean_elab::frontend::{
-    elaborate_source, export_proof, proof_environment, CommandKind, DeclStatus, FrontendOptions,
+    elaborate_source, export_proof, proof_environment, CommandKind, DeclStatus, DiagnosticCause,
+    FrontendOptions,
 };
-use oxilean_elab::tactic::trace::StepKind;
+use oxilean_elab::tactic::trace::{GoalView, StepKind};
 use oxilean_kernel::{Environment, Expr, Name};
 
 /// Outcome of a single proof submission.
@@ -18,10 +19,69 @@ pub struct TacticProofResult {
     pub verified: bool,
     /// The proof certificate, present exactly on success.
     pub proof: Option<ClosedProof>,
+    /// State at entry to the outer by block, even for an empty script.
+    pub initial: Vec<ProofGoal>,
+    /// Source positions corresponding to frontend diagnostics.
+    pub locations: Vec<ProofLocation>,
     /// Written tactics in execution order, including nested blocks.
     pub steps: Vec<ProofStep>,
     /// Diagnostics from elaboration, reconstruction or kernel checking.
     pub diagnostics: Vec<String>,
+}
+
+/// A zero-based UTF-16 position relative to the player's script.
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize))]
+pub struct ProofLocation {
+    /// The line in the script.
+    pub line: u32,
+    /// The character within the line.
+    pub character: u32,
+    /// Whether the diagnostic belongs to the entire outer tactic block.
+    pub outer: bool,
+}
+
+/// A goal without kernel-internal names or indices.
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize))]
+pub struct ProofGoal {
+    /// Case tag, if any.
+    pub tag: Option<String>,
+    /// Consecutive hypotheses of the same type are grouped.
+    pub hyps: Vec<ProofHypothesis>,
+    /// The proposition to prove.
+    pub target: String,
+}
+
+/// A group of hypotheses in display order.
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "wasm", derive(serde::Serialize))]
+pub struct ProofHypothesis {
+    /// Local names as displayed in the infoview.
+    pub names: Vec<String>,
+    /// Shared type.
+    pub ty: String,
+    /// Body, for a let binding with a visible value.
+    pub value: Option<String>,
+}
+
+fn views(goals: &[GoalView]) -> Vec<ProofGoal> {
+    goals
+        .iter()
+        .map(|g| ProofGoal {
+            tag: g.user_name.clone(),
+            target: g.target.clone(),
+            hyps: g
+                .hyps
+                .iter()
+                .map(|h| ProofHypothesis {
+                    names: h.names.clone(),
+                    ty: h.ty.clone(),
+                    value: h.value.clone(),
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 /// Explicit terms suitable for independent checking in Lean.
@@ -46,6 +106,10 @@ pub struct ProofStep {
     pub text: String,
     /// One-based line in the script.
     pub line: usize,
+    /// Whether the step belongs directly to the outer tactic sequence.
+    pub outer: bool,
+    /// Structured goals after the step, including a goal's local context.
+    pub goals: Vec<ProofGoal>,
     /// Goals before the step.
     pub before: Vec<String>,
     /// Goals after the step.
@@ -95,10 +159,40 @@ fn verify(
     let source = format!("theorem _submission {statement} := by\n  {body}");
     let file = elaborate_source(&source, &mut env, &opts);
     result.diagnostics = file.diagnostics.iter().map(|d| d.message.clone()).collect();
+    result.locations = file
+        .diagnostics
+        .iter()
+        .map(|diag| {
+            let pos = diag.range.start;
+            ProofLocation {
+                line: pos.line.saturating_sub(offset as u32),
+                character: pos.character.saturating_sub(2),
+                outer: false,
+            }
+        })
+        .collect();
     let [d] = file.decls.as_slice() else {
         return Err("expected one theorem with a tactic block".into());
     };
     if let Some(trace) = &d.trace {
+        let block = trace
+            .steps
+            .iter()
+            .find(|s| s.kind == StepKind::Block && s.parent.is_none());
+        if let Some(root) = block {
+            result.initial = views(&root.goals_before);
+            for (loc, diag) in result.locations.iter_mut().zip(&file.diagnostics) {
+                loc.outer = matches!(&diag.cause, DiagnosticCause::Tactic(t) if t.step == root.id);
+            }
+        }
+        // Only the direct children of the outer by-token are player steps.
+        // Nested tactic blocks and combinators have their own child traces.
+        let outer_by = block.and_then(|root| {
+            trace
+                .steps
+                .iter()
+                .find(|step| step.parent == Some(root.id) && step.kind == StepKind::ByToken)
+        });
         result.steps = trace
             .steps
             .iter()
@@ -107,6 +201,8 @@ fn verify(
                 name: s.name.clone(),
                 text: s.text.clone(),
                 line: s.span.line.saturating_sub(offset),
+                outer: outer_by.is_some_and(|by| s.parent == Some(by.id)),
+                goals: views(&s.goals_after),
                 before: s.goals_before.iter().map(|g| g.pretty.clone()).collect(),
                 after: s.goals_after.iter().map(|g| g.pretty.clone()).collect(),
                 error: s.error.as_ref().map(|e| e.message.clone()),
@@ -186,6 +282,33 @@ mod tests {
             classical.proof.unwrap().axioms,
             ["Classical.choice", "propext"]
         );
+    }
+
+    #[test]
+    fn empty_script_and_nested_blocks_expose_their_real_goal_boundaries() {
+        let statement = "(A B : Prop) (f : A → B) : A → B";
+        let start = check_tactic_proof(statement, "");
+        assert_eq!(start.initial.len(), 1, "{start:?}");
+        assert_eq!(start.initial[0].target, "A → B");
+        assert_eq!(start.initial[0].hyps[0].names, ["A", "B"]);
+        assert!(start.locations[0].outer);
+        let s = "intro x\nhave y : B := by\n  apply f\n  assumption";
+        let partial = check_tactic_proof(statement, s);
+        assert_eq!(
+            partial.steps.iter().map(|s| s.outer).collect::<Vec<_>>(),
+            [true, true, false, false],
+            "{partial:?}"
+        );
+        assert_eq!(partial.steps[1].goals[0].hyps.last().unwrap().names, ["y"]);
+        assert_eq!(partial.locations.len(), 1);
+        assert!(partial.locations[0].outer);
+        let bad = check_tactic_proof(statement, "intro z\nexact z");
+        let loc = &bad.locations[0];
+        assert!(!loc.outer);
+        assert_eq!((loc.line, loc.character), (1, 0), "{bad:?}");
+        let nested = check_tactic_proof(statement, "intro x\nhave y : B := by");
+        assert_eq!(nested.locations.iter().filter(|l| l.outer).count(), 1);
+        assert_eq!(nested.locations.iter().filter(|l| !l.outer).count(), 1);
     }
 
     #[test]

@@ -127,3 +127,19 @@ owns game rules. Use a dedicated Web Worker with a timeout for untrusted input.
   unification goals, `revert` handles one local with no dependent hypotheses,
   `symm` and `trans` handle equality and iff, and `contradiction` uses False
   or a directly contradictory pair. Other valid Lean scripts may be unsupported.
+
+### Structured output for a web game
+
+`checkTacticProof` also returns `initial` even when the submitted script is
+empty. Each step includes grouped hypotheses, case tags and targets in
+`goals`. Select steps with `outer` for the player's top-level transcript and
+inspect **all** steps for tactic restrictions, including nested ones. Step
+lines are one-based. Each frontend diagnostic has a matching entry in
+`locations` with zero-based UTF-16 line and character, relative to the
+submitted script. Its `outer` flag identifies diagnostics of the enclosing
+`by` block. Unfinished goals in a subproof are separate diagnostics.
+An export failure after elaboration can lack a location. Only `verified`
+certifies a proof. The game may impose additional rules.
+
+Symmetry is supported both at the target and at a single independent
+hypothesis, e.g. `symm at h` when `h : A ↔ B`.

@@ -61,13 +61,23 @@ export interface TacticProofResult {
     verified: boolean;
     proof: { ty: string; term: string; axioms: string[] } | undefined;
     diagnostics: string[];
+    locations: { line: number; character: number; outer: boolean }[];
+    initial: ProofGoal[];
     steps: ProofStep[];
+}
+
+export interface ProofGoal {
+    tag: string | undefined;
+    hyps: { names: string[]; ty: string; value: string | undefined }[];
+    target: string;
 }
 
 export interface ProofStep {
     name: string;
     text: string;
     line: number;
+    outer: boolean;
+    goals: ProofGoal[];
     before: string[];
     after: string[];
     error: string | undefined;
