@@ -159,6 +159,11 @@ fn expected_type(env: &Environment, statement: &str) -> Result<Expr, String> {
             return d.ty.clone().ok_or_else(|| "missing goal type".to_string());
         }
     }
+    // Report errors from the same environment that checked the goal. The
+    // ordinary source checker has a different prelude (e.g. for ℕ and <).
+    if let Some(diag) = file.diagnostics.first() {
+        return Err(diag.message.clone());
+    }
     Err("expected one theorem signature (binders and a colon followed by a proposition)".into())
 }
 
@@ -315,6 +320,22 @@ pub fn check_tactic_proof(statement: &str, script: &str) -> TacticProofResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bad_headers_report_the_first_error_in_the_proof_environment() {
+        let result = check_tactic_proof("(n : ℕ) (h : n < 5) : MissingPredicate n", "assumption");
+        assert!(!result.verified && result.proof.is_none() && result.initial.is_empty());
+        assert!(
+            result.diagnostics[0].contains("MissingPredicate"),
+            "{result:?}"
+        );
+        let malformed = check_tactic_proof("(n : ℕ) : ∑ n", "rfl");
+        assert!(
+            malformed.diagnostics[0].starts_with("parse error"),
+            "{malformed:?}"
+        );
+        assert!(!malformed.verified && malformed.proof.is_none());
+    }
 
     #[test]
     fn checked_nat_order_has_no_axioms_or_private_export_names() {
