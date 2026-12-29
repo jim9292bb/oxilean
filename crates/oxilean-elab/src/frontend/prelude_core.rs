@@ -22,6 +22,7 @@
 //!   with proofs the kernel checks.
 
 pub(super) mod classical;
+pub(crate) mod nat_order;
 
 use oxilean_kernel::{
     add_inductive_family, BinderInfo, Declaration, Environment, Expr, InductiveSpec, Level, Name,

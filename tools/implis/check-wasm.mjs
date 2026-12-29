@@ -3,12 +3,12 @@ import { strict as assert } from "node:assert";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-const [dir, proofs] = process.argv.slice(2);
-if (!dir || !proofs) {
-  throw new Error("Usage: node tools/implis/check-wasm.mjs <bindgen-output> <proofs.json>");
+const [dir, proofs, world = "implis"] = process.argv.slice(2);
+if (!dir || !proofs || !["logo", "implis"].includes(world)) {
+  throw new Error("Usage: node tools/implis/check-wasm.mjs <bindgen-output> <proofs.json> [logo|implis]");
 }
 const cases = JSON.parse(await readFile(new URL(
-  "../../crates/oxilean-elab/tests/fixtures/implis/cases.json", import.meta.url
+  `../../crates/oxilean-elab/tests/fixtures/${world}/cases.json`, import.meta.url
 ), "utf8"));
 const native = JSON.parse(await readFile(proofs, "utf8"));
 const js = await readFile(join(dir, "oxilean_wasm.js"), "base64");
@@ -31,7 +31,10 @@ for (const c of cases) {
   const { ty, term, axioms } = native.find(p => p.name === "robo" + level);
   assert.deepEqual(r.proof, { ty, term, axioms });
   const lines = proof.split("\n");
-  assert.deepEqual(r.steps.map(s => s.name), lines.map(l => l.trim().split(/\s+/)[0]));
+  assert.deepEqual(r.steps.map(s => s.name), lines.flatMap(l => {
+    const words = l.trim().split(/\s+/);
+    return words.slice(0, words[0] === "·" ? 2 : 1);
+  }));
   for (const step of r.steps) {
     assert(!disabled.includes(step.name));
     assert(!only.length || only.includes(step.name));

@@ -46,28 +46,40 @@ pub fn export_proof(env: &Environment, ty: &Expr, term: &Expr) -> Result<ProofEx
         .check(ty, &Expr::Sort(Level::zero()))
         .map_err(|e| e.to_string())?;
     checker.check(term, ty).map_err(|e| e.to_string())?;
-    // This Mathlib name is absent from Lean core. Inline its checked value
-    // only when referenced, and check the resulting closed term again.
-    let lemma = Name::str("imp_iff_or_not");
-    let expanded;
-    let term = if term.constants().contains(&lemma) {
-        let body = env
-            .find(&lemma)
-            .and_then(|info| info.value())
-            .ok_or("missing imp_iff_or_not proof")?;
-        expanded = replace_expr(term, &mut |sub, _| match sub {
-            Expr::Const(name, levels) if name == &lemma && levels.is_empty() => Some(body.clone()),
+    // Inline checked definitions that do not exist in Lean Init. They can
+    // occur in a binder type as well as in a proof. Recheck both after expansion.
+    use super::prelude_core::nat_order;
+    let expand = |e: &Expr| {
+        replace_expr(e, &mut |sub, _| match sub {
+            Expr::Const(name, levels)
+                if levels.is_empty()
+                    && matches!(
+                        name.to_string().as_str(),
+                        "imp_iff_or_not" | nat_order::GT | nat_order::GE
+                    ) =>
+            {
+                env.find(name).and_then(|info| info.value()).cloned()
+            }
             _ => None,
-        });
-        checker.check(&expanded, ty).map_err(|e| e.to_string())?;
-        &expanded
-    } else {
-        term
+        })
     };
+    let expanded_ty = expand(ty);
+    let expanded_term = expand(term);
+    if expanded_ty != *ty || expanded_term != *term {
+        checker
+            .check(&expanded_ty, &Expr::Sort(Level::zero()))
+            .map_err(|e| e.to_string())?;
+        checker
+            .check(&expanded_term, ty)
+            .map_err(|e| e.to_string())?;
+        checker
+            .check(&expanded_term, &expanded_ty)
+            .map_err(|e| e.to_string())?;
+    }
     let render = |e| lean(e, 0).ok_or_else(|| "unsupported expression in proof export".to_string());
     Ok(ProofExport {
-        ty: render(ty)?,
-        term: render(term)?,
+        ty: render(&expanded_ty)?,
+        term: render(&expanded_term)?,
         axioms: axioms.into_iter().collect(),
     })
 }

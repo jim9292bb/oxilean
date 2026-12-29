@@ -1,4 +1,4 @@
-//! Check the original Robo Implis main paths. The fixture contains tactics,
+//! Check the original Robo Logo and Implis main paths. The fixture contains tactics,
 //! never proof terms. Nothing in the elaborator depends on a level number.
 mod data_gate;
 
@@ -47,12 +47,22 @@ fn classical_helpers_are_checked_theorems_in_an_isolated_environment() {
 
 #[test]
 fn all_implis_proofs_check_with_and_without_tracing() {
+    check_world("implis");
+}
+
+#[test]
+fn all_logo_proofs_check_with_and_without_tracing() {
+    check_world("logo");
+}
+
+fn check_world(world: &str) {
     if data_gate::absent() {
         return;
     }
-    let cases: Vec<Value> =
-        serde_json::from_str(&std::fs::read_to_string("tests/fixtures/implis/cases.json").unwrap())
-            .unwrap();
+    let cases: Vec<Value> = serde_json::from_str(
+        &std::fs::read_to_string(format!("tests/fixtures/{world}/cases.json")).unwrap(),
+    )
+    .unwrap();
     assert_eq!(cases.len(), 14);
     let pristine = proof_environment().unwrap();
     for (i, case) in cases.iter().enumerate() {
@@ -65,7 +75,7 @@ fn all_implis_proofs_check_with_and_without_tracing() {
         for trace in [false, true] {
             let mut env = pristine.clone();
             let file = elaborate_source(&source, &mut env, &opts(trace));
-            let context = format!("level {level}, trace={trace}: {:?}", file.diagnostics);
+            let context = format!("{world} {level}, trace={trace}: {:?}", file.diagnostics);
             assert!(file.diagnostics.is_empty(), "{context}");
             assert!(file.first_blocker().is_none(), "{context}");
             assert_eq!(file.decls.len(), 1, "{context}");
@@ -97,7 +107,15 @@ fn all_implis_proofs_check_with_and_without_tracing() {
                 }
                 let expected = proof
                     .lines()
-                    .map(|l| l.split_whitespace().next().unwrap())
+                    .flat_map(|l| {
+                        let mut words = l.split_whitespace();
+                        let first = words.next().unwrap();
+                        std::iter::once(first).chain(if first == "·" {
+                            words.next()
+                        } else {
+                            None
+                        })
+                    })
                     .collect::<Vec<_>>();
                 assert_eq!(seen, expected, "{context}");
             }
@@ -107,9 +125,9 @@ fn all_implis_proofs_check_with_and_without_tracing() {
             assert!(term.is_closed() && term.free_vars().is_empty(), "{context}");
             // The new theorem is absent here. Self references cannot check.
             TypeChecker::new(&pristine).check(term, c.ty()).unwrap();
-            let permitted = match level {
-                8 => vec!["propext"],
-                12..=14 => vec!["Classical.choice", "propext"],
+            let permitted = match (world, level) {
+                ("implis", 8) => vec!["propext"],
+                ("logo", 1) | ("implis", 12..=14) => vec!["Classical.choice", "propext"],
                 _ => vec![],
             };
             assert_eq!(axioms(&pristine, term), permitted, "{context}");

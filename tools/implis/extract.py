@@ -1,9 +1,10 @@
 """Re-extract the primary proofs in the pinned Robo checkout as JSON on stdout.
 
-This reads only the 14 known files. It is deliberately not a GameServer parser.
+This reads the 14 known files of Logo or Implis. It is deliberately not a GameServer parser.
 Comments, hints, and alternative Branch blocks are not part of the primary path.
 """
 
+import argparse
 import json
 import re
 import subprocess
@@ -11,7 +12,11 @@ import sys
 from pathlib import Path
 
 pin = "5e0a13ebf20bab4f1322964bcb28d731bae6d1f4"
-root = Path(sys.argv[1] if len(sys.argv) > 1 else "Robo")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("root", type=Path, nargs="?", default=Path("Robo"))
+parser.add_argument("--world", choices=["logo", "implis"], default="implis")
+args = parser.parse_args()
+root = args.root
 if (
     subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
     != pin
@@ -74,7 +79,7 @@ def tactics(source, kind):
 
 
 cases = []
-for p in sorted((root / "Game/Levels/Implis").glob("*.lean")):
+for p in sorted((root / "Game/Levels" / args.world.capitalize()).glob("*.lean")):
     s = clean(p.read_text(encoding="utf-8"))
     n = re.search(r"^Level +(\d+)", s, re.MULTILINE)[1]
     st = re.search(r"^Statement\b(.*?):=\s*by\b", s, re.MULTILINE | re.DOTALL)
@@ -83,6 +88,7 @@ for p in sorted((root / "Game/Levels/Implis").glob("*.lean")):
     tail = s[st.end() :].splitlines()
     proof = []
     branch = None
+    bullet = None
     for line in tail:
         if not line.strip():
             continue
@@ -96,9 +102,19 @@ for p in sorted((root / "Game/Levels/Implis").glob("*.lean")):
         if line.strip() == "Branch":
             branch = indent
             continue
+        if line.lstrip().startswith("· Hint"):
+            bullet = indent
+            continue
         if line.lstrip().startswith("Hint"):
             continue
+        if bullet is not None:
+            if indent != bullet + 2:
+                raise ValueError("unexpected tactic indent after a leading hint")
+            line = " " * bullet + "· " + line.lstrip()
+            bullet = None
         proof.append(line.rstrip())
+    if bullet is not None:
+        raise ValueError("expected tactic after a leading hint")
 
     cases.append(
         {

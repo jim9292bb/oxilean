@@ -390,8 +390,8 @@ pub(super) fn after_leaf(
             matches!(call.args.as_slice(), [TacticArg::Term(_)])
                 || call.args.iter().all(|a| matches!(a, TacticArg::Token(_)))
         }
-        "constructor" | "assumption" | "trivial" | "rfl" | "left" | "right" | "skip"
-        | "trace_state" => call.args.is_empty(),
+        "constructor" | "assumption" | "trivial" | "rfl" | "left" | "right" | "skip" | "tauto"
+        | "decide" | "trace_state" => call.args.is_empty(),
         "exists" => call.args.iter().all(|a| {
             matches!(a, TacticArg::Term(_)) || matches!(a,TacticArg::Token(t) if t.value==",")
         }),
@@ -419,9 +419,10 @@ pub(super) fn after_leaf(
             }
         }),
         // These record their own recipes where elaborated terms are available.
-        "revert" | "symm" | "trans" | "by_cases" | "contradiction" | "exact" | "assumption"
-        | "apply" | "refine" | "constructor" | "left" | "right" | "rfl" | "have" | "exists"
-        | "rw" | "nth_rw" | "rewrite" | "cases" | "induction" | "rcases" | "obtain" => {}
+        "revert" | "symm" | "trans" | "by_cases" | "contradiction" | "tauto" | "decide"
+        | "exact" | "assumption" | "apply" | "refine" | "constructor" | "left" | "right"
+        | "rfl" | "have" | "exists" | "rw" | "nth_rw" | "rewrite" | "cases" | "induction"
+        | "rcases" | "obtain" => {}
         _ => after.proof = None,
     }
 }

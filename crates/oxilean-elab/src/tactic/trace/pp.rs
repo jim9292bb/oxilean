@@ -435,7 +435,14 @@ impl<'a> Printer<'a> {
                     return doc;
                 }
             }
-            if let Some(op) = operators().get(&s) {
+            let notation = match s.as_str() {
+                "Nat.lt" => "LT.lt",
+                "Nat.le" => "LE.le",
+                crate::frontend::prelude_core::nat_order::GT => "GT.gt",
+                crate::frontend::prelude_core::nat_order::GE => "GE.ge",
+                other => other,
+            };
+            if let Some(op) = operators().get(notation) {
                 if explicit.len() >= op.arity && op.arity > 0 {
                     let (used, extra) = explicit.split_at(op.arity);
                     let doc = self.operator(op, used);

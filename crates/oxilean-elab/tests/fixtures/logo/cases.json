@@ -1,0 +1,140 @@
+[
+  {
+    "level": 1,
+    "file": "L01_Tauto.lean",
+    "statement": "(A B C : Prop) : ¬((¬B ∨ ¬ C) ∨ (A → B)) → (¬A ∨ B) ∧ ¬ (B ∧ C)",
+    "proof": "  tauto",
+    "only": [],
+    "disabled": []
+  },
+  {
+    "level": 2,
+    "file": "L02_Rfl.lean",
+    "statement": ": 42 = 42",
+    "proof": "  rfl",
+    "only": [],
+    "disabled": [
+      "tauto"
+    ]
+  },
+  {
+    "level": 3,
+    "file": "L03_Assumption.lean",
+    "statement": "(n : ℕ) (h₁ : 10 > n) (h₂ : 1 < n) (h₃ : n ≠ 5) : 1 < n",
+    "proof": "  assumption",
+    "only": [],
+    "disabled": [
+      "tauto"
+    ]
+  },
+  {
+    "level": 4,
+    "file": "L04_Assumption.lean",
+    "statement": "(A : Prop) (hA : A) : A",
+    "proof": "  assumption",
+    "only": [],
+    "disabled": [
+      "tauto"
+    ]
+  },
+  {
+    "level": 5,
+    "file": "L05_True.lean",
+    "statement": ": True",
+    "proof": "  decide",
+    "only": [],
+    "disabled": [
+      "tauto"
+    ]
+  },
+  {
+    "level": 6,
+    "file": "L06_Not.lean",
+    "statement": ": ¬False",
+    "proof": "  decide",
+    "only": [],
+    "disabled": [
+      "tauto"
+    ]
+  },
+  {
+    "level": 7,
+    "file": "L07_Contradiction.lean",
+    "statement": "(A : Prop) (h : False) : A",
+    "proof": "  contradiction",
+    "only": [],
+    "disabled": [
+      "tauto"
+    ]
+  },
+  {
+    "level": 8,
+    "file": "L08_Contradiction.lean",
+    "statement": "(n : ℕ) (h : n ≠ n) : n = 37",
+    "proof": "  contradiction",
+    "only": [],
+    "disabled": [
+      "tauto"
+    ]
+  },
+  {
+    "level": 9,
+    "file": "L09_Contradiction.lean",
+    "statement": "(n : ℕ) (h : n = 10) (g : n ≠ 10) : n = 42",
+    "proof": "  contradiction",
+    "only": [],
+    "disabled": [
+      "tauto"
+    ]
+  },
+  {
+    "level": 10,
+    "file": "L10_And.lean",
+    "statement": "(A B : Prop) (hA : A) (hB : B) : A ∧ B",
+    "proof": "  constructor\n  assumption\n  assumption",
+    "only": [],
+    "disabled": [
+      "tauto"
+    ]
+  },
+  {
+    "level": 11,
+    "file": "L11_And.lean",
+    "statement": "(A B C : Prop) (h : A ∧ (B ∧ C)) : B",
+    "proof": "  obtain ⟨_h₁, g, _h₃⟩ := h\n  assumption",
+    "only": [],
+    "disabled": [
+      "tauto"
+    ]
+  },
+  {
+    "level": 12,
+    "file": "L12_Or.lean",
+    "statement": "(A B : Prop) (hA : A) : A ∨ (¬ B)",
+    "proof": "  left\n  assumption",
+    "only": [],
+    "disabled": [
+      "tauto"
+    ]
+  },
+  {
+    "level": 13,
+    "file": "L13_Or.lean",
+    "statement": "(A B : Prop) (h : (A ∧ B) ∨ A) : A",
+    "proof": "  obtain h | h := h\n  · obtain ⟨h₁, _h₂⟩ := h\n    assumption\n  · assumption",
+    "only": [],
+    "disabled": [
+      "tauto"
+    ]
+  },
+  {
+    "level": 14,
+    "file": "L14_Summary.lean",
+    "statement": "(A B C : Prop) (h : A ∨ (B ∧ C)) : (A ∨ B) ∧ (A ∨ C)",
+    "proof": "  obtain h | h := h\n  · constructor\n    · left\n      assumption\n    · left\n      assumption\n  · obtain ⟨h₁, h₂⟩ := h\n    constructor\n    · right\n      assumption\n    · right\n      assumption",
+    "only": [],
+    "disabled": [
+      "tauto"
+    ]
+  }
+]

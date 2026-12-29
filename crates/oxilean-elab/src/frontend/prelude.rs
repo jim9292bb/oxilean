@@ -138,7 +138,7 @@ fn inductive(
         .map_err(|e| format!("prelude: {name}: {e}"))
 }
 
-fn definition(
+pub(super) fn definition(
     env: &mut Environment,
     name: &str,
     univ_params: Vec<Name>,

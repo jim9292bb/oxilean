@@ -269,7 +269,9 @@ fn elaborate_var(ctx: &mut ElabContext, name: &str) -> Result<Expr, ElabError> {
             )))
         }
         Resolution::Absent { target } => Err(crate::verdict::names::absent_target(name, &target)),
-        Resolution::Nothing => Err(crate::verdict::names::unknown_name(ctx.env(), name)),
+        Resolution::Nothing => crate::frontend::prelude_core::nat_order::resolve(ctx.env(), name)
+            .map(|found| Expr::Const(found, vec![]))
+            .ok_or_else(|| crate::verdict::names::unknown_name(ctx.env(), name)),
     }
 }
 /// Elaborate a function application.

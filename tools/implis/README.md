@@ -1,8 +1,9 @@
-# Proof-producing tactics and Robo Implis
+# Proof-producing tactics for Robo Logo and Implis
 
 This fork of OxiLean 0.1.7 reconstructs kernel terms for a subset of Lean tactics.
-The regression target is the **14 primary reference proofs** in
-[Robo Implis](https://github.com/hhu-adam/Robo/tree/5e0a13ebf20bab4f1322964bcb28d731bae6d1f4/Game/Levels/Implis).
+The regression set includes **28 primary reference proofs** in
+[Robo Logo](https://github.com/hhu-adam/Robo/tree/5e0a13ebf20bab4f1322964bcb28d731bae6d1f4/Game/Levels/Logo)
+and [Implis](https://github.com/hhu-adam/Robo/tree/5e0a13ebf20bab4f1322964bcb28d731bae6d1f4/Game/Levels/Implis).
 Each test starts in a fresh environment. The engine has no level-specific code.
 
 ## Quick check
@@ -19,6 +20,36 @@ new theorem in the environment, inspect transitive axiom dependencies, match
 the executed tactics against the reference scripts and check the recorded
 `OnlyTactic` and `DisabledTactic` lists. Replacing any final step with
 `sorry` must fail. Additional tests cover incorrect proofs and other statements.
+
+## Logo coverage and limits
+
+The default CLI arguments below select Implis. To check Logo too, run these
+commands from the repository root. The Node step uses the web package built in
+the browser section below. Only the final two commands require a Robo checkout.
+
+```sh
+python3 tools/implis/replay.py --world logo
+node tools/implis/check-wasm.mjs target/implis/web target/logo/proofs.json logo
+python3 tools/implis/extract.py "$ROBO" --world logo | cmp - crates/oxilean-elab/tests/fixtures/logo/cases.json
+ROOT="$PWD"
+(cd "$ROBO" && lake env python3 "$ROOT/tools/implis/replay.py" --world logo --reference)
+```
+
+- `tauto` builds propositional certificates using the checked excluded-middle
+  proof, implications, and the introduction and elimination rules of the
+  connectives. Search is bounded by formula size, recursion depth, total
+  visits, eight distinct atoms per branch and proof size. This is the only
+  Logo reference proof using `Classical.choice` and `propext` in the fork.
+- `decide` handles closed propositional combinations of truth and falsity
+  and reflexive equalities of natural number literals. It does not implement
+  general Lean typeclass search. A false or undecided goal yields no certificate.
+- The proof environment supports `ℕ` and natural number comparisons via checked
+  `Nat.le` and `Nat.lt` declarations. Internal flipped relations are expanded and
+  typechecked before export. No arithmetic solver is assumed.
+- `contradiction` can use reflexivity against a negated equality.
+  `obtain` and `rcases` reconstruct nested eliminations on named locals.
+  The default trace oracle remains a check against the Lean prelude.
+  The additional Mathlib syntax `nth_rw` runs in proof-building mode.
 
 ## Independent Lean check
 
@@ -128,12 +159,13 @@ owns game rules. Use a dedicated Web Worker with a timeout for untrusted input.
   application consumes the first matching explicit domain without extra
   unification goals, `revert` handles one local with no dependent hypotheses,
   `symm` and `trans` handle equality and iff, and `contradiction` uses False
-  or a directly contradictory pair. Other valid Lean scripts may be unsupported.
+  or a directly contradictory pair, including reflexive equalities. Other valid Lean scripts may be unsupported.
 
 ### Structured output for a web game
 
 `checkTacticProof` also returns `initial` even when the submitted script is
-empty. Each step includes grouped hypotheses, case tags and targets in
+empty. Each step includes grouped hypotheses with an `isAssumption` flag computed from the local
+type, case tags and targets in
 `goals`. Select steps with `outer` for the player's top-level transcript and
 inspect **all** steps for tactic restrictions, including nested ones. Step
 lines are one-based. Each frontend diagnostic has a matching entry in

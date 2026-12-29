@@ -61,25 +61,46 @@ pub struct ProofHypothesis {
     pub names: Vec<String>,
     /// Shared type.
     pub ty: String,
+    /// Whether the local proves a proposition, independent of its printed notation.
+    #[cfg_attr(feature = "wasm", serde(rename = "isAssumption"))]
+    pub is_assumption: bool,
     /// Body, for a let binding with a visible value.
     pub value: Option<String>,
 }
 
-fn views(goals: &[GoalView]) -> Vec<ProofGoal> {
+fn views(env: &Environment, goals: &[GoalView]) -> Vec<ProofGoal> {
     goals
         .iter()
-        .map(|g| ProofGoal {
-            tag: g.user_name.clone(),
-            target: g.target.clone(),
-            hyps: g
+        .map(|g| {
+            let locals = g
+                .hyp_fvars
+                .iter()
+                .zip(&g.hyp_types)
+                .filter_map(|(id, ty)| id.map(|id| (id.0, ty.clone())))
+                .collect();
+            let mut tc = oxilean_kernel::TypeChecker::with_fvar_types(env, &locals);
+            // Rendering groups adjacent binders of the same type. Keep those groups
+            // but classify them using the underlying local expressions.
+            let mut offset = 0;
+            let hyps = g
                 .hyps
                 .iter()
-                .map(|h| ProofHypothesis {
-                    names: h.names.clone(),
-                    ty: h.ty.clone(),
-                    value: h.value.clone(),
+                .map(|h| {
+                    let is_assumption = g.hyp_types.get(offset).is_some_and(|ty| tc.is_prop(ty));
+                    offset += h.names.len();
+                    ProofHypothesis {
+                        names: h.names.clone(),
+                        ty: h.ty.clone(),
+                        is_assumption,
+                        value: h.value.clone(),
+                    }
                 })
-                .collect(),
+                .collect();
+            ProofGoal {
+                tag: g.user_name.clone(),
+                target: g.target.clone(),
+                hyps,
+            }
         })
         .collect()
 }
@@ -187,7 +208,7 @@ fn verify(
             .iter()
             .find(|s| s.kind == StepKind::Block && s.parent.is_none());
         if let Some(root) = block {
-            result.initial = views(&root.goals_before);
+            result.initial = views(&pristine, &root.goals_before);
             for (loc, diag) in result.locations.iter_mut().zip(&file.diagnostics) {
                 loc.outer = matches!(&diag.cause, DiagnosticCause::Tactic(t) if t.step == root.id);
             }
@@ -229,7 +250,7 @@ fn verify(
                     text: s.text.clone(),
                     line: s.span.line.saturating_sub(offset),
                     outer: outer_by.is_some_and(|by| s.parent == Some(by.id)),
-                    goals: views(&visible.goals_after),
+                    goals: views(&pristine, &visible.goals_after),
                     before: s.goals_before.iter().map(|g| g.pretty.clone()).collect(),
                     after: visible
                         .goals_after
@@ -294,6 +315,78 @@ pub fn check_tactic_proof(statement: &str, script: &str) -> TacticProofResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checked_nat_order_has_no_axioms_or_private_export_names() {
+        proof_environment().expect("checked order prelude");
+        let result = check_tactic_proof(
+            "(n : ℕ) (h₁ : 10 > n) (h₂ : 1 < n) (h₃ : n ≠ 5) : 1 < n",
+            "assumption",
+        );
+        assert!(result.verified, "{result:?}");
+        let goal = &result.initial[0];
+        assert!(!goal.hyps[0].is_assumption);
+        assert!(goal.hyps[1..].iter().all(|h| h.is_assumption));
+        assert_eq!(goal.hyps[1].ty, "10 > n");
+        let grouped = check_tactic_proof("(P Q : Prop) (m n : Nat) (p q : P) : Q", "");
+        let flags = grouped.initial[0]
+            .hyps
+            .iter()
+            .map(|h| h.is_assumption)
+            .collect::<Vec<_>>();
+        assert_eq!(flags, [false, false, true]);
+        assert_eq!(goal.target, "1 < n");
+        let proof = result.proof.unwrap();
+        assert!(proof.axioms.is_empty());
+        assert!(!proof.ty.contains("OxiLean") && !proof.term.contains("OxiLean"));
+        for sig in [
+            "(a b : Nat) (h : a ≤ b) : b ≥ a",
+            "(b a : ℕ) (h : a > b) : b < a",
+        ] {
+            let r = check_tactic_proof(sig, "assumption");
+            assert!(r.verified, "{sig} {r:?}");
+        }
+        for sig in ["(a b : Nat) (h : a < b) : b < a", "(x : Prop) : x > x"] {
+            assert!(!check_tactic_proof(sig, "assumption").verified);
+        }
+    }
+
+    #[test]
+    fn contradiction_checks_the_endpoints_of_a_negated_equality() {
+        for (sig, valid) in [
+            ("(n : ℕ) (h : n ≠ n) : n = 37", true),
+            ("(n : Nat) (h : ¬(n = n)) : False", true),
+            ("(A : Type) (x y : A) (h : x ≠ y) : False", false),
+            ("(n : Nat) (h : n ≠ 0) : False", false),
+        ] {
+            let r = check_tactic_proof(sig, "contradiction");
+            assert_eq!(r.verified, valid, "{sig} {r:?}");
+            assert_eq!(r.proof.is_some(), valid);
+        }
+    }
+
+    #[test]
+    fn constructor_steps_are_recorded_at_each_nesting_depth() {
+        let sig = "(A B C : Prop) (h : A ∧ B ∧ C) : B";
+        for (statement, script) in [
+            (sig, "obtain ⟨_h₁, g, _h₃⟩ := h\nassumption"),
+            (sig, "rcases h with ⟨a, ⟨b,c⟩⟩\nexact b"),
+            (
+                "(A B C : Prop) (h : (A ∧ B) ∧ C) : B",
+                "obtain ⟨⟨a,b⟩,c⟩ := h\nexact b",
+            ),
+            (
+                "(A B : Prop) (h : (A ∧ B) ∨ B) : B",
+                "obtain ⟨a,b⟩ | b := h\n· assumption\n· assumption",
+            ),
+        ] {
+            let r = check_tactic_proof(statement, script);
+            assert!(r.verified, "{statement} {script} {r:?}");
+        }
+        for bad in ["obtain ⟨a,b,c⟩ := h\nexact a", "obtain ⟨a,b,c⟩ := h\nsorry"] {
+            assert!(!check_tactic_proof(sig, bad).verified);
+        }
+    }
 
     #[test]
     fn checked_terms_and_steps_are_returned_together() {
@@ -444,5 +537,64 @@ mod tests {
             );
         }
         assert!(check_tactic_proof(": True", "exact True.intro").verified);
+    }
+
+    #[test]
+    fn constructive_decisions_and_classical_tautologies_have_certificates() {
+        for statement in [
+            ": True",
+            ": ¬False",
+            ": 42 = 42",
+            ": (¬True ∨ True) ∧ (False ↔ ¬True)",
+            ": False → False",
+        ] {
+            let result = check_tactic_proof(statement, "decide");
+            assert!(result.verified, "{statement}: {result:?}");
+            assert!(result.proof.unwrap().axioms.is_empty());
+        }
+        for statement in [
+            "(A B C : Prop) : ¬((¬B ∨ ¬ C) ∨ (A → B)) → (¬A ∨ B) ∧ ¬ (B ∧ C)",
+            "(A B : Prop) (h : A ∨ B) (k : ¬A) : B",
+            "(A B : Prop) : (A → B) ↔ ¬ A ∨ B",
+            "(A B : Prop) : ¬(A ↔ B) ↔ (A ↔ ¬B)",
+            "(A : Prop) : A ∨ ¬A",
+            "(A B C : Prop) : ¬ (A ∧ (B ∧ C)) ↔ (¬ A ∨ ¬ B ∨ ¬ C)",
+        ] {
+            let result = check_tactic_proof(statement, "tauto");
+            assert!(result.verified, "{statement}: {result:?}");
+            assert!(!result.proof.unwrap().term.contains("sorry"));
+        }
+        let mixed = check_tactic_proof(
+            "(A : Prop) : A → (True ∧ A)",
+            "intro a\nconstructor\ndecide\ntauto",
+        );
+        assert!(mixed.verified, "{mixed:?}");
+    }
+
+    #[test]
+    fn decisions_fail_closed_on_false_unsupported_or_oversized_goals() {
+        for (statement, body) in [
+            (": False", "decide"),
+            (": 3 = 4", "decide"),
+            ("(n : Nat) : n = n", "decide"),
+            (": False", "tauto"),
+            (": True", "decide x"),
+            (": True", "tauto x"),
+            ("(A : Prop) : A ∨ ¬A", "decide"),
+            ("(A : Prop) (h : A) : A", "decide"),
+            ("(A B : Prop) : A → B", "tauto"),
+            ("(A B : Prop) (h : A ∨ B) : A", "tauto"),
+            ("(A B : Prop) : (A → B) ↔ (B → A)", "tauto"),
+            (
+                "(A B C D E F G H I : Prop) : (A ∧ B ∧ C ∧ D ∧ E ∧ F ∧ G ∧ H ∧ I) → A",
+                "tauto",
+            ),
+        ] {
+            let result = check_tactic_proof(statement, body);
+            assert!(
+                !result.verified && result.proof.is_none() && !result.diagnostics.is_empty(),
+                "{statement} {body}: {result:?}"
+            );
+        }
     }
 }

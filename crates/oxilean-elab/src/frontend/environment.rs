@@ -99,6 +99,7 @@ pub fn proof_environment() -> Result<Environment, String> {
         cell.get_or_init(|| {
             let mut env = prelude_environment()?;
             super::prelude_core::classical::add_classical(&mut env)?;
+            super::prelude_core::nat_order::add(&mut env)?;
             Ok(env)
         })
         .clone()

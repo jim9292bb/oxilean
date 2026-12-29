@@ -456,6 +456,19 @@ impl Walker<'_, '_> {
         pat: &RPat,
         in_place: bool,
     ) -> Result<Vec<Goal>, LeafError> {
+        self.destruct_recording(goal, index, pat, in_place, None)
+    }
+
+    /// Preserve the intermediate goals of nested patterns. Each constructor
+    /// consumes precisely its own fields; siblings have different goal IDs.
+    fn destruct_recording(
+        &mut self,
+        goal: &Goal,
+        index: usize,
+        pat: &RPat,
+        in_place: bool,
+        mut recording: Option<&mut TacticState>,
+    ) -> Result<Vec<Goal>, LeafError> {
         match pat {
             RPat::Name(n) => {
                 let mut g = goal.clone();
@@ -469,7 +482,7 @@ impl Walker<'_, '_> {
                 Ok(vec![g])
             }
             RPat::Tuple(items) => {
-                let cases = self.case_split_at(goal, index, in_place)?;
+                let cases = self.case_split_at(goal, index, in_place, recording.as_deref_mut())?;
                 let [case] = cases.as_slice() else {
                     return Err(not_checked(format!(
                         "rcases: ⟨…⟩ needs a type with one constructor, `{}` has {}",
@@ -480,10 +493,10 @@ impl Walker<'_, '_> {
                 let mut g = case.goal.clone();
                 // The single goal of a one-constructor split keeps the parent's tag.
                 g.tag = goal.tag.clone();
-                self.name_fields(g, &case.fields, items)
+                self.name_fields(g, &case.fields, items, recording)
             }
             RPat::Alts(alts) => {
-                let cases = self.case_split_at(goal, index, in_place)?;
+                let cases = self.case_split_at(goal, index, in_place, recording.as_deref_mut())?;
                 // Lean's `rcases`: surplus alternatives go to the last constructor
                 // (`hp | hq | hr` on `p ∨ q ∨ r` = `hp | (hq | hr)`), missing ones are `_`.
                 let mut per_case: Vec<RPat> = Vec::with_capacity(cases.len());
@@ -500,7 +513,12 @@ impl Walker<'_, '_> {
                         RPat::Tuple(items) => items.clone(),
                         other => vec![other.clone()],
                     };
-                    out.extend(self.name_fields(case.goal.clone(), &case.fields, &items)?);
+                    out.extend(self.name_fields(
+                        case.goal.clone(),
+                        &case.fields,
+                        &items,
+                        recording.as_deref_mut(),
+                    )?);
                 }
                 Ok(out)
             }
@@ -516,6 +534,7 @@ impl Walker<'_, '_> {
         goal: Goal,
         fields: &[usize],
         items: &[RPat],
+        mut recording: Option<&mut TacticState>,
     ) -> Result<Vec<Goal>, LeafError> {
         let mut pats: Vec<RPat> = Vec::with_capacity(fields.len());
         for (i, _) in fields.iter().enumerate() {
@@ -538,7 +557,13 @@ impl Walker<'_, '_> {
             }
             let mut next = Vec::new();
             for g in goals {
-                next.extend(self.destruct(&g, *field, pat, true)?);
+                next.extend(self.destruct_recording(
+                    &g,
+                    *field,
+                    pat,
+                    true,
+                    recording.as_deref_mut(),
+                )?);
             }
             goals = next;
         }
@@ -551,8 +576,14 @@ impl Walker<'_, '_> {
         goal: &Goal,
         index: usize,
         in_place: bool,
+        recording: Option<&mut TacticState>,
     ) -> Result<Vec<CaseGoal>, LeafError> {
         let mut cases = self.case_split(goal, index, false)?;
+        if let Some(state) = recording {
+            state.record_proof(goal, || {
+                super::proof::eliminate(goal, index, cases.iter().map(|c| &c.goal), false)
+            });
+        }
         if in_place {
             for case in &mut cases {
                 case.fields = move_hyps_to(&mut case.goal, &case.fields, index);
@@ -615,7 +646,7 @@ impl Walker<'_, '_> {
                 })
                 .collect();
             let case = &cases[i];
-            w.name_fields(case.goal.clone(), &case.fields, &names)
+            w.name_fields(case.goal.clone(), &case.fields, &names, None)
         })
     }
 
@@ -638,21 +669,32 @@ impl Walker<'_, '_> {
         let start = call_toks.first().map_or(node.span.end, |t| t.span.start);
         let end = with.map_or(node.span.end, |w| call_toks[w].span.start);
         let (g, index) = self.subject_from(&goal, node, &subject, (start, end))?;
-        let goals = match pat {
-            RPat::Wild => self
-                .case_split(&g, index, false)?
+        self.unpack_subject(state, &g, index, &pat, true)
+    }
+
+    /// Only a named local is a proved major premise here. Elaborating a
+    /// temporary subject's type does not provide a proof of that type.
+    fn unpack_subject(
+        &mut self,
+        state: &TacticState,
+        g: &Goal,
+        index: usize,
+        pat: &RPat,
+        rcases: bool,
+    ) -> LeafResult {
+        let mut out = state.clone();
+        if main_goal(state)?.mvar_id != g.mvar_id {
+            out.proof = None;
+        }
+        let goals = if rcases && matches!(pat, RPat::Wild) {
+            self.case_split_at(g, index, false, Some(&mut out))?
                 .into_iter()
                 .map(|c| c.goal)
-                .collect(),
-            other => self.destruct(&g, index, &other, false)?,
+                .collect()
+        } else {
+            self.destruct_recording(g, index, pat, false, Some(&mut out))?
         };
-        let n = goals.len();
-        let mut result = replace_main(state, goals);
-        if result.proof.is_some() {
-            let rule = super::proof::eliminate(&goal, index, result.goals[..n].iter(), false);
-            result.record_proof(&goal, || rule);
-        }
-        Ok(result)
+        Ok(replace_main(&out, goals))
     }
 
     /// `obtain pat := e`.
@@ -673,14 +715,7 @@ impl Walker<'_, '_> {
         let subject: Vec<String> = toks[assign + 1..].iter().map(|t| t.value.clone()).collect();
         let start = toks[assign].span.end;
         let (g, index) = self.subject_from(&goal, node, &subject, (start, node.span.end))?;
-        let goals = self.destruct(&g, index, &pat, false)?;
-        let n = goals.len();
-        let mut result = replace_main(state, goals);
-        if result.proof.is_some() {
-            let rule = super::proof::eliminate(&goal, index, result.goals[..n].iter(), false);
-            result.record_proof(&goal, || rule);
-        }
-        Ok(result)
+        self.unpack_subject(state, &g, index, &pat, false)
     }
 
     /// The local `rcases` / `obtain` takes apart: a hypothesis named by the subject tokens, or

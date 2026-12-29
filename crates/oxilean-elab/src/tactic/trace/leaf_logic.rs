@@ -17,11 +17,11 @@ use crate::tactic::{Goal, TacticState};
 use oxilean_kernel::{abstract_expr, instantiate, BinderInfo, Expr, FVarId, Level, Name, Node};
 use oxilean_parse::{Located, SurfaceExpr, TacticArg, TacticCall, TacticNode};
 
-fn app(name: &str, args: &[Expr]) -> Expr {
+pub(super) fn app(name: &str, args: &[Expr]) -> Expr {
     Expr::Const(Name::str(name), vec![]).mk_app_many(args)
 }
 
-fn lam(ty: &Expr, body: Expr) -> Expr {
+pub(super) fn lam(ty: &Expr, body: Expr) -> Expr {
     Expr::Lam(
         BinderInfo::Default,
         Name::str("h"),
@@ -78,6 +78,9 @@ impl Walker<'_, '_> {
             "trans" => self.tac_relation(state, node, call, true),
             "by_cases" => self.tac_by_cases(state, node, call),
             "contradiction" if call.args.is_empty() => self.tac_contradiction(state),
+            "tauto" | "decide" if call.args.is_empty() => {
+                self.tac_propositional(state, call.name == "tauto")
+            }
             _ => return None,
         })
     }
@@ -385,7 +388,23 @@ impl Walker<'_, '_> {
         Ok(out)
     }
 
-    /// An explicit proof of False or a pair of hypotheses p, p → False.
+    /// A negated reflexive equality is contradictory even when there is
+    /// no separate proof of the equality in the context.
+    fn reflexive_equality(&self, goal: &Goal, ty: &Expr) -> Option<Expr> {
+        let (head, args) = ty.app_head_args();
+        let (Expr::Const(n, levels), [domain, lhs, rhs]) = (head, args.as_slice()) else {
+            return None;
+        };
+        if n.to_string() != "Eq" || !def_eq(self.env, goal, lhs, rhs) {
+            return None;
+        }
+        Some(
+            Expr::Const(Name::str("Eq.refl"), levels.clone())
+                .mk_app_many(&[(**domain).clone(), (**lhs).clone()]),
+        )
+    }
+
+    /// An explicit proof of False, p and p → False, or a self-disequality.
     fn tac_contradiction(&self, state: &TacticState) -> LeafResult {
         let goal = main_goal(state)?;
         let falsity = app("False", &[]);
@@ -396,22 +415,23 @@ impl Walker<'_, '_> {
             let evidence = match whnf(self.env, goal, ty) {
                 t if t == falsity => Expr::FVar(id),
                 Expr::Pi(_, _, dom, body) if *body == falsity => {
-                    let Some(arg) =
-                        goal.hypotheses
-                            .iter()
-                            .enumerate()
-                            .rev()
-                            .find_map(|(j, (_, t))| {
-                                if i != j && def_eq(self.env, goal, &dom, t) {
-                                    hyp_fvar(goal, j)
-                                } else {
-                                    None
-                                }
-                            })
+                    let Some(arg) = goal
+                        .hypotheses
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .find_map(|(j, (_, t))| {
+                            if i != j && def_eq(self.env, goal, &dom, t) {
+                                hyp_fvar(goal, j).map(Expr::FVar)
+                            } else {
+                                None
+                            }
+                        })
+                        .or_else(|| self.reflexive_equality(goal, &dom))
                     else {
                         continue;
                     };
-                    Expr::FVar(id).mk_app_many(&[Expr::FVar(arg)])
+                    Expr::FVar(id).mk_app_many(&[arg])
                 }
                 _ => continue,
             };

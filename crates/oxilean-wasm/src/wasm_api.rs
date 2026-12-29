@@ -68,7 +68,7 @@ export interface TacticProofResult {
 
 export interface ProofGoal {
     tag: string | undefined;
-    hyps: { names: string[]; ty: string; value: string | undefined }[];
+    hyps: { names: string[]; ty: string; isAssumption: boolean; value: string | undefined }[];
     target: string;
 }
 

@@ -25,7 +25,8 @@ use crate::tactic::{Goal, TacticError, TacticState};
 use oxilean_kernel::{Expr, Name};
 use oxilean_parse::{Located, Parser, Span, SurfaceExpr, TacticArg, TacticCall, TacticNode};
 
-/// The tactic names `Walker::structured` implements (some only with a term elaborator).
+/// Default traced tactics (some only with a term elaborator). Extensions
+/// in the opt-in proof frontend have separate proof and replay tests.
 pub const STRUCTURED: &[&str] = &[
     "intro",
     "intros",
@@ -52,7 +53,6 @@ pub const STRUCTURED: &[&str] = &[
     "rcases",
     "obtain",
     "rw",
-    "nth_rw",
     "rewrite",
 ];
 
@@ -310,6 +310,10 @@ impl Walker<'_, '_> {
     ) -> Option<LeafResult> {
         let with_terms = self.elab.available();
         if with_terms && crate::admit::session::build_tactic_proofs() {
+            // This Mathlib extension is not a tactic of the default Lean prelude.
+            if call.name == "nth_rw" {
+                return Some(self.tac_rewrite(state, node, call, true, step));
+            }
             if let Some(result) = self.logic_tactic(state, node, call) {
                 return Some(result);
             }
@@ -339,7 +343,7 @@ impl Walker<'_, '_> {
             "induction" if with_terms => self.tac_induction(state, node, call, step),
             "rcases" if with_terms => self.tac_rcases(state, node, call),
             "obtain" if with_terms => self.tac_obtain(state, node, call),
-            "rw" | "nth_rw" if with_terms => self.tac_rewrite(state, node, call, true, step),
+            "rw" if with_terms => self.tac_rewrite(state, node, call, true, step),
             "rewrite" if with_terms => self.tac_rewrite(state, node, call, false, step),
             _ => {
                 debug_assert!(!STRUCTURED.contains(&call.name.as_str()) || !with_terms);
