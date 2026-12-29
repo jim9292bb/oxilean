@@ -159,14 +159,21 @@ fn verify(
     let source = format!("theorem _submission {statement} := by\n  {body}");
     let file = elaborate_source(&source, &mut env, &opts);
     result.diagnostics = file.diagnostics.iter().map(|d| d.message.clone()).collect();
+    // Diagnostics on the generated theorem header concern the whole proof.
+    // Attribute those to the final turn, not a column inside the host's signature.
+    let last_line = script.matches('\n').count() as u32;
     result.locations = file
         .diagnostics
         .iter()
         .map(|diag| {
             let pos = diag.range.start;
+            let (line, character) = match pos.line.checked_sub(offset as u32) {
+                Some(line) => (line, pos.character.saturating_sub(2)),
+                None => (last_line, 0),
+            };
             ProofLocation {
-                line: pos.line.saturating_sub(offset as u32),
-                character: pos.character.saturating_sub(2),
+                line,
+                character,
                 outer: false,
             }
         })
@@ -292,6 +299,12 @@ mod tests {
         assert_eq!(start.initial[0].target, "A → B");
         assert_eq!(start.initial[0].hyps[0].names, ["A", "B"]);
         assert!(start.locations[0].outer);
+        assert_eq!(start.locations[0].character, 0);
+        let sorry = check_tactic_proof(statement, "intro x\nsorry");
+        assert!(sorry
+            .locations
+            .iter()
+            .all(|l| (l.line, l.character) == (1, 0)));
         let s = "intro x\nhave y : B := by\n  apply f\n  assumption";
         let partial = check_tactic_proof(statement, s);
         assert_eq!(
