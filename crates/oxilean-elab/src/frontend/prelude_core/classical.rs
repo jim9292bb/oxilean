@@ -214,6 +214,76 @@ fn double_negation() -> Expr {
     lam(I, "p", prop(), abstract_expr(&body, id))
 }
 
+/// (p → q) ↔ (q ∨ ¬p). Split on p for the forward map. For the
+/// reverse map use the disjunction, eliminating `¬p` against the argument.
+fn implication_or_not(env: &mut Environment) -> Result<(), String> {
+    let x = FVarId(0);
+    let y = FVarId(1);
+    let p = || Expr::FVar(x);
+    let q = || Expr::FVar(y);
+    let arrow = || pi(D, "_", p(), q());
+    let choice = || or(q(), not(p()));
+    let forward = lam(
+        D,
+        "f",
+        arrow(),
+        app(
+            c("Or.elim"),
+            &[
+                p(),
+                not(p()),
+                choice(),
+                app(c("Classical.em"), &[p()]),
+                lam(
+                    D,
+                    "a",
+                    p(),
+                    app(c("Or.inl"), &[q(), not(p()), app(v(1), &[v(0)])]),
+                ),
+                lam(D, "n", not(p()), app(c("Or.inr"), &[q(), not(p()), v(0)])),
+            ],
+        ),
+    );
+    let eliminate = app(
+        cl("False.elim", vec![Level::zero()]),
+        &[q(), app(v(0), &[v(1)])],
+    );
+    let reverse = lam(
+        D,
+        "h",
+        choice(),
+        lam(
+            D,
+            "a",
+            p(),
+            app(
+                c("Or.elim"),
+                &[
+                    q(),
+                    not(p()),
+                    q(),
+                    v(1),
+                    lam(D, "b", q(), v(0)),
+                    lam(D, "n", not(p()), eliminate),
+                ],
+            ),
+        ),
+    );
+    let ty = app(c("Iff"), &[arrow(), choice()]);
+    let body = app(c("Iff.intro"), &[arrow(), choice(), forward, reverse]);
+    let ty = pi(I, "q", prop(), abstract_expr(&ty, y));
+    let body = lam(D, "q", prop(), abstract_expr(&body, y));
+    // The theorem has implicit parameters. Its value uses explicit lambdas
+    // so inlining it in a standalone certificate preserves application order.
+    theorem(
+        env,
+        "imp_iff_or_not",
+        &[],
+        pi(I, "p", prop(), abstract_expr(&ty, x)),
+        lam(D, "p", prop(), abstract_expr(&body, x)),
+    )
+}
+
 pub(in crate::frontend) fn add_classical(env: &mut Environment) -> Result<(), String> {
     add_psum(env)?;
     theorem(
@@ -225,6 +295,7 @@ pub(in crate::frontend) fn add_classical(env: &mut Environment) -> Result<(), St
     )?;
     let ty = pi(I, "p", prop(), app(c("Iff"), &[not(not(v(0))), v(0)]));
     theorem(env, "Classical.not_not", &[], ty.clone(), double_negation())?;
+    implication_or_not(env)?;
     // Also make the unqualified spelling available to rw, as with open Classical.
     theorem(env, "not_not", &[], ty, c("Classical.not_not"))
 }

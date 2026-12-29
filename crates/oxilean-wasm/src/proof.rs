@@ -317,6 +317,28 @@ mod tests {
     }
 
     #[test]
+    fn a_classical_rewrite_exports_without_mathlib() {
+        let statement = "{A B : Prop} : (A → B) ↔ ¬ A ∨ B";
+        let rule = "rw [imp_iff_or_not]";
+        let partial = check_tactic_proof(statement, rule);
+        assert!(!partial.verified);
+        assert_eq!(
+            partial.steps[0].goals[0].target, "B ∨ ¬A ↔ ¬A ∨ B",
+            "{partial:?}"
+        );
+        let branch = "intro h\nobtain h | h := h\nright\nassumption\nleft\nassumption";
+        let result = check_tactic_proof(
+            statement,
+            &format!("{rule}\nconstructor\n{branch}\n{branch}"),
+        );
+        assert!(result.verified, "{result:?}");
+        let proof = result.proof.unwrap();
+        assert!(!proof.term.contains("imp_iff_or_not"));
+        assert!(!proof.term.contains("sorry"));
+        assert_eq!(proof.axioms, ["Classical.choice", "propext"]);
+    }
+
+    #[test]
     fn selected_occurrences_preserve_the_exact_motive_in_proof_terms() {
         for (statement, script) in [
             (

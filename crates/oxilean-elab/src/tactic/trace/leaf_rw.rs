@@ -84,7 +84,7 @@ fn head_index(e: &Expr) -> (Option<Expr>, usize) {
     let (head, args) = spine(e);
     let key = match head {
         Expr::Const(n, _) => Some(Expr::Const(n.clone(), Vec::new())),
-        Expr::FVar(_) | Expr::Sort(_) | Expr::Lit(_) => Some(head.clone()),
+        Expr::FVar(_) | Expr::Sort(_) | Expr::Lit(_) | Expr::Pi(..) => Some(head.clone()),
         _ => None,
     };
     (key, args.len())
@@ -94,6 +94,9 @@ fn same_head(a: &(Option<Expr>, usize), b: &(Option<Expr>, usize)) -> bool {
     a.1 == b.1
         && match (&a.0, &b.0) {
             (Some(Expr::Const(x, _)), Some(Expr::Const(y, _))) => x == y,
+            // Lean indexes both implications and quantified types as
+            // forallE. Let unification below compare their domains and bodies.
+            (Some(Expr::Pi(..)), Some(Expr::Pi(..))) => true,
             (Some(x), Some(y)) => x == y,
             _ => false,
         }

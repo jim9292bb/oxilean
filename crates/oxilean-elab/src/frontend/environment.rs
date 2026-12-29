@@ -89,7 +89,7 @@ pub fn environment(setup: EnvSetup) -> (Environment, HelperFailures) {
 }
 
 /// A fresh copy of the prelude extended by PSum, checked proofs of
-/// `Classical.em` and `Classical.not_not`, and the `not_not` alias.
+/// `Classical.em`, `Classical.not_not`, `imp_iff_or_not` and the `not_not` alias.
 /// This does not change the default prelude or enable tactic reconstruction.
 pub fn proof_environment() -> Result<Environment, String> {
     thread_local! {

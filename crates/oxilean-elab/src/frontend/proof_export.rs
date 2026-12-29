@@ -3,7 +3,8 @@
 //! (including implicit ones) are printed, never delegated to proof search.
 
 use oxilean_kernel::{
-    axiom::transitive_axiom_deps, BinderInfo, Environment, Expr, Level, Literal, TypeChecker,
+    axiom::transitive_axiom_deps, expr_util::replace_expr, BinderInfo, Environment, Expr, Level,
+    Literal, Name, TypeChecker,
 };
 use std::collections::BTreeSet;
 
@@ -45,6 +46,24 @@ pub fn export_proof(env: &Environment, ty: &Expr, term: &Expr) -> Result<ProofEx
         .check(ty, &Expr::Sort(Level::zero()))
         .map_err(|e| e.to_string())?;
     checker.check(term, ty).map_err(|e| e.to_string())?;
+    // This Mathlib name is absent from Lean core. Inline its checked value
+    // only when referenced, and check the resulting closed term again.
+    let lemma = Name::str("imp_iff_or_not");
+    let expanded;
+    let term = if term.constants().contains(&lemma) {
+        let body = env
+            .find(&lemma)
+            .and_then(|info| info.value())
+            .ok_or("missing imp_iff_or_not proof")?;
+        expanded = replace_expr(term, &mut |sub, _| match sub {
+            Expr::Const(name, levels) if name == &lemma && levels.is_empty() => Some(body.clone()),
+            _ => None,
+        });
+        checker.check(&expanded, ty).map_err(|e| e.to_string())?;
+        &expanded
+    } else {
+        term
+    };
     let render = |e| lean(e, 0).ok_or_else(|| "unsupported expression in proof export".to_string());
     Ok(ProofExport {
         ty: render(ty)?,

@@ -119,7 +119,9 @@ owns game rules. Use a dedicated Web Worker with a timeout for untrusted input.
   closed. The limit is 256 recorded links per block.
 - The [classical prelude](../../crates/oxilean-elab/src/frontend/prelude_core/classical.rs)
   adds a checked `PSum` family and derives `Classical.em` and
-  `Classical.not_not`, plus the unqualified alias. It adds no axioms.
+  `Classical.not_not`, its unqualified alias and `imp_iff_or_not`. It adds no
+  axioms. The exporter inlines the proof of the Mathlib lemma
+  `imp_iff_or_not` and rechecks the result so Lean core can replay it.
 - This covers the pinned main paths. The fixture extractor strips game
   commands, hints and alternate teaching branches. There is no GameServer
   interpreter or general Mathlib import support. In particular, forward
