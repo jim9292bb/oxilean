@@ -6,7 +6,8 @@
 //! context as its term elaborator; when a recorder is installed (a declaration traced by
 //! [`crate::elab_decl::elaborate_decl_traced`]) every step is recorded.
 //!
-//! The tactic engine builds no proof terms. A block that closes every goal is assigned a proof
+//! When enabled, a branch-local plan produces a candidate for supported tactic blocks.
+//! Otherwise, a block that closes every goal can also be assigned a proof
 //! term reconstructed from the certificate of a decision procedure when there is one (`omega`,
 //! `linarith`, `polyrith`, a kernel-checked direct proof). A block that fails (goals left, or a
 //! step error reported in it or in a `by` nested in one of its terms, even when recovery admitted
@@ -124,6 +125,10 @@ pub(crate) fn run_block(ctx: &mut ElabContext, block: &TacticBlock, goal_ty: &Ex
         .map(|entry| (entry.fvar, entry.name.clone(), entry.ty.clone()))
         .collect();
     let mut state = TacticState::new();
+    let original = crate::admit::session::build_tactic_proofs().then(|| goal.clone());
+    if original.is_some() {
+        state.proof = Some(Default::default());
+    }
     state.add_goal(goal);
     // A context with an info-tree builder and no declaration recorder records this block itself.
     let own_recorder = ctx.info_builder_mut().is_some() && !recorder::is_active();
@@ -198,6 +203,17 @@ pub(crate) fn run_block(ctx: &mut ElabContext, block: &TacticBlock, goal_ty: &Ex
             None => ElabError::could_not_check("the nested tactic block failed"),
         };
         tactic_terms::note_nested_failure(error);
+    }
+    // Like a direct certificate, the reconstructed term must check in
+    // the initial context. Use block_goal's universe-instantiated locals,
+    // before the context of a nested tactic argument is popped.
+    if !failed && !orphaned && user_sorries.is_empty() && outcome.state.is_complete() {
+        if let (Some(plan), Some(original)) = (&outcome.state.proof, original.as_ref()) {
+            if let Some(proof) = plan.checked(ctx.env(), original) {
+                ctx.assign_meta(proof_id, proof);
+                return;
+            }
+        }
     }
     if nested {
         let fvar = ctx.fresh_fvar_id();

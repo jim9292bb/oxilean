@@ -263,6 +263,16 @@ impl Walker<'_, '_> {
             return Err(unsupported("on a term that is not a local"));
         };
         let cases = self.induction_goals(&goal, index)?;
+        let mut recording;
+        let state = if state.proof.is_some() {
+            recording = state.clone();
+            recording.record_proof(&goal, || {
+                super::proof::eliminate(&goal, index, cases.iter().map(|c| &c.goal), true)
+            });
+            &recording
+        } else {
+            state
+        };
         let alts = super::leaf_alts::alternatives(call);
         let rest: Vec<Goal> = state.goals.iter().skip(1).cloned().collect();
         if alts.is_empty() {

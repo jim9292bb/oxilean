@@ -45,6 +45,7 @@ pub mod leaf_tactics;
 mod leaf_trivial;
 pub mod lineage;
 pub mod pp;
+pub(crate) mod proof;
 pub mod recorder;
 pub mod render;
 pub mod term;

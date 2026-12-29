@@ -116,7 +116,11 @@ impl Walker<'_, '_> {
                             g.key = Some(source.key(next_index));
                             next_index += 1;
                             g.parent = main.key.clone();
+                            let old = g.mvar_id;
                             g.mvar_id = fresh_mvar_id();
+                            if let Some(plan) = &mut base.proof {
+                                plan.rekey(old, g.mvar_id);
+                            }
                         }
                     }
                     let span = header_span(node, alt);

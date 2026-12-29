@@ -68,10 +68,11 @@ impl Walker<'_, '_> {
                 call.name.clone(),
             )));
         }
-        if let Some(result) = self.structured(state, node, call, step) {
-            return result;
-        }
-        self.fallback(state, node, call)
+        let mut after = self
+            .structured(state, node, call, step)
+            .unwrap_or_else(|| self.fallback(state, node, call))?;
+        super::proof::after_leaf(call, state, &mut after);
+        Ok(after)
     }
 
     /// The leaf dispatcher on the tactic's text.

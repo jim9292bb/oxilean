@@ -238,6 +238,7 @@ pub fn eval_tactic_leaf(
                         goals: vec![g.clone()],
                         solved: vec![],
                         certificate: None,
+                        proof: None,
                     };
                     tactic_assumption(&sub)
                         .or_else(|_| tactic_trivial(&sub))

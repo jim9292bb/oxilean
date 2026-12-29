@@ -36,6 +36,7 @@ pub struct AdmittedBlock {
 }
 
 struct Session {
+    build_tactic_proofs: bool,
     module: Option<String>,
     positions: PositionMap,
     next_scope: u64,
@@ -66,7 +67,20 @@ impl Drop for SessionGuard {
 /// Opens the admitting session of one source text (`positions` maps its offsets), in the main
 /// module `module` (`None`: anonymous), until the guard is dropped.
 pub fn begin(module: Option<String>, positions: PositionMap) -> SessionGuard {
+    begin_with_proofs(module, positions, false)
+}
+
+pub(crate) fn build_tactic_proofs() -> bool {
+    SESSION.with(|s| s.borrow().as_ref().is_some_and(|x| x.build_tactic_proofs))
+}
+
+pub(crate) fn begin_with_proofs(
+    module: Option<String>,
+    positions: PositionMap,
+    build_tactic_proofs: bool,
+) -> SessionGuard {
     let session = Session {
+        build_tactic_proofs,
         module,
         positions,
         next_scope: 1,

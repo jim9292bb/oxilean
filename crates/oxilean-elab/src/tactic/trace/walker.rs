@@ -1226,7 +1226,10 @@ impl<'a, 'e> Walker<'a, 'e> {
             &after,
             None,
         );
-        let inner = with_goals(base, after);
+        let mut inner = with_goals(base, after);
+        if let Some(log) = &mut inner.proof {
+            log.rekey(selected.mvar_id, inner.goals[0].mvar_id);
+        }
         self.close_or_admit_in(base, inner, body, others, step.map(|s| s.id), Some(header))
     }
 
@@ -1260,6 +1263,10 @@ impl<'a, 'e> Walker<'a, 'e> {
                     ..
                 }) = step
                 {
+                    let ids = after
+                        .proof
+                        .as_ref()
+                        .map(|_| after.goals.iter().map(|g| g.mvar_id).collect::<Vec<_>>());
                     assign_keys(
                         &state.goals,
                         &mut after.goals,
@@ -1270,6 +1277,11 @@ impl<'a, 'e> Walker<'a, 'e> {
                             origin: GoalOrigin::Step,
                         },
                     );
+                    if let (Some(log), Some(ids)) = (&mut after.proof, ids) {
+                        for (old, g) in ids.into_iter().zip(&after.goals) {
+                            log.rekey(old, g.mvar_id);
+                        }
+                    }
                 }
                 Ok(after)
             }

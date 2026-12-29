@@ -132,7 +132,12 @@ impl Walker<'_, '_> {
         let fvar = self.elab.fresh_fvar();
         let mut g = with_target(&goal, goal.target.clone());
         g.add_local(Name::str(name), fvar, ty);
-        Ok(replace_main(state, vec![g]))
+        let mut out = replace_main(state, vec![g.clone()]);
+        out.record_proof(&goal, || {
+            super::proof::exact(&el)?;
+            super::proof::bind(&goal, &g, Some(el.expr))
+        });
+        Ok(out)
     }
 
     /// `show t`: the first goal whose target unifies with `t` gets `t` as its target and becomes
@@ -249,10 +254,13 @@ impl Walker<'_, '_> {
         let found = goal
             .hypotheses
             .iter()
-            .rev()
-            .any(|(_, ty)| def_eq(self.env, goal, ty, &goal.target));
-        if found {
-            Ok(replace_main(state, Vec::new()))
+            .rposition(|(_, ty)| def_eq(self.env, goal, ty, &goal.target));
+        if let Some(i) = found {
+            let mut out = replace_main(state, Vec::new());
+            out.record_proof(goal, || {
+                Some(super::proof::Recipe::Term(Expr::FVar(hyp_fvar(goal, i)?)))
+            });
+            Ok(out)
         } else {
             let message = format!(
                 "Tactic `assumption` failed\n\n{}",
@@ -332,7 +340,9 @@ impl Walker<'_, '_> {
                     render_goal(self.env, goal).pretty
                 )));
             }
-            Ok(replace_main(state, Vec::new()))
+            let mut out = replace_main(state, Vec::new());
+            out.record_proof(goal, || super::proof::refl(goal));
+            Ok(out)
         } else {
             let message = format!(
                 "Tactic `rfl` failed: The left-hand side\n  {}\nis not definitionally equal to the right-hand side\n  {}\n\n{}",

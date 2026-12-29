@@ -436,6 +436,9 @@ pub struct FrontendOptions {
     /// as diagnostics at their ranges and put a `TacticInfo` node per step in the info tree. Off
     /// in the legacy pipelines, which had none of this.
     pub trace_tactics: bool,
+    /// Attempt to reconstruct proof terms for supported tactics. Requires
+    /// kernel checking. Independent of the diagnostic trace recorder.
+    pub build_tactic_proofs: bool,
     /// The main module's name, which labels every `sorry` term (Lean's `getMainModule`, see
     /// [`crate::admit::label`]); `None` for the anonymous module.
     pub module_name: Option<String>,
@@ -455,6 +458,7 @@ impl Default for FrontendOptions {
             timing: true,
             legacy: None,
             trace_tactics: true,
+            build_tactic_proofs: false,
             module_name: None,
             term_info: false,
         }

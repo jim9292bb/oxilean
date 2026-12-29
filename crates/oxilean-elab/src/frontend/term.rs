@@ -46,6 +46,7 @@ fn repl_options(add_to_environment: bool) -> FrontendOptions {
         timing: false,
         legacy: None,
         trace_tactics: false,
+        build_tactic_proofs: false,
         module_name: None,
         term_info: false,
     }

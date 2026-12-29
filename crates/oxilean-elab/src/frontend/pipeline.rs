@@ -98,10 +98,13 @@ fn push_expanded(out: &mut Vec<Item>, item: Item) {
 pub fn elaborate_source(source: &str, env: &mut Environment, opts: &FrontendOptions) -> FileElab {
     let total = Stopwatch::start(opts.timing);
     let positions = PositionMap::new(source);
-    let _session = opts
-        .legacy
-        .is_none()
-        .then(|| crate::admit::session::begin(opts.module_name.clone(), positions.clone()));
+    let _session = opts.legacy.is_none().then(|| {
+        crate::admit::session::begin_with_proofs(
+            opts.module_name.clone(),
+            positions.clone(),
+            opts.build_tactic_proofs && opts.kernel_check,
+        )
+    });
     let mut deps = DependencyCache::default();
     let mut out = FileElab {
         decls: Vec::new(),

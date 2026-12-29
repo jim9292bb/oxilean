@@ -258,6 +258,7 @@ impl Goal {
 /// A snapshot of the tactic state that can be restored for backtracking.
 #[derive(Clone, Debug)]
 pub struct SavedState {
+    proof: Option<super::trace::proof::Plan>,
     /// Saved goals
     goals: Vec<Goal>,
     /// Saved solved goal names
@@ -392,6 +393,7 @@ pub enum NumCmp {
 /// Tactic state tracking proof progress.
 #[derive(Clone)]
 pub struct TacticState {
+    pub(crate) proof: Option<super::trace::proof::Plan>,
     /// Current goals
     pub(super) goals: Vec<Goal>,
     /// Solved goals
@@ -406,6 +408,7 @@ impl TacticState {
             goals: Vec::new(),
             solved: Vec::new(),
             certificate: None,
+            proof: None,
         }
     }
     /// Add a goal.
@@ -487,6 +490,7 @@ impl TacticState {
         SavedState {
             goals: self.goals.clone(),
             solved: self.solved.clone(),
+            proof: self.proof.clone(),
         }
     }
     /// Restore a previously saved state.
@@ -494,6 +498,7 @@ impl TacticState {
     pub fn restore_state(&mut self, saved: SavedState) {
         self.goals = saved.goals;
         self.solved = saved.solved;
+        self.proof = saved.proof;
     }
 }
 /// Information about a registered tactic.

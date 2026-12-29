@@ -175,10 +175,11 @@ impl Walker<'_, '_> {
     /// The new goals of `f : fty` applied to the main goal `goal` (Lean's `apply`).
     pub(super) fn apply_expr(
         &mut self,
+        state: &TacticState,
         goal: &Goal,
         f: &Expr,
         fty: &Expr,
-    ) -> Result<Vec<Goal>, LeafError> {
+    ) -> LeafResult {
         let (n, mvar_head) = self.binders_and_head(goal, fty);
         let m = self.count_binders(goal, &goal.target);
         // Lean's `MVarId.apply`: with a conclusion whose head is one of the opened binders
@@ -205,7 +206,7 @@ impl Walker<'_, '_> {
                 tried.push((typed.collect(), concl));
                 continue;
             }
-            return Ok(self.new_goals(goal, &metas, &sol));
+            return Ok(self.new_goals(state, goal, f, &metas, &sol));
         }
         // Lean's `throwApplyError` (`Lean/Meta/Tactic/Apply.lean:29`): the conclusion after the
         // fewest arguments tried, with the full type in a note, or the type when none is tried.
@@ -252,7 +253,14 @@ impl Walker<'_, '_> {
 
     /// The goals for the metavariables `metas` that `sol` leaves open: the non-dependent first,
     /// tagged as Lean's `apply` tags them.
-    fn new_goals(&self, goal: &Goal, metas: &[ArgMeta], sol: &HashMap<u64, Expr>) -> Vec<Goal> {
+    fn new_goals(
+        &self,
+        state: &TacticState,
+        goal: &Goal,
+        f: &Expr,
+        metas: &[ArgMeta],
+        sol: &HashMap<u64, Expr>,
+    ) -> TacticState {
         let open: Vec<(&ArgMeta, Expr)> = metas
             .iter()
             .filter(|m| !sol.contains_key(&m.id))
@@ -267,7 +275,8 @@ impl Walker<'_, '_> {
         ordered.extend(open.iter().filter(|(m, _)| dependent(m.id)));
         let parent = user_name(goal);
         let single = open.len() == 1;
-        ordered
+        let mut holes = Vec::new();
+        let goals = ordered
             .into_iter()
             .map(|(m, ty)| {
                 let mut g = with_target(goal, ty.clone());
@@ -282,9 +291,25 @@ impl Walker<'_, '_> {
                     super::pp::name_meta(m.id, t);
                 }
                 set_tag(&mut g, tag);
+                if state.proof.is_some() {
+                    holes.push((FVarId(MVAR_OFFSET + m.id), g.mvar_id));
+                }
                 g
             })
-            .collect()
+            .collect();
+        let mut out = replace_main(state, goals);
+        out.record_proof(goal, || {
+            // Telescope order is different from the order of the displayed goals.
+            let args = metas
+                .iter()
+                .map(|m| apply_meta_assignments(&mvar(m.id), sol))
+                .collect::<Vec<_>>();
+            Some(super::proof::Recipe::Fill {
+                template: f.clone().mk_app_many(&args),
+                holes,
+            })
+        });
+        out
     }
 
     /// `exact e`.
@@ -315,7 +340,9 @@ impl Walker<'_, '_> {
         if !def_eq_in(self.env, &goal, &el.placeholders, &ty, &goal.target) {
             return Err(mismatch(self, &goal, &el.placeholders, &el.expr, &ty));
         }
-        Ok(replace_main(state, Vec::new()))
+        let mut out = replace_main(state, Vec::new());
+        out.record_proof(&goal, || super::proof::exact(&el));
+        Ok(out)
     }
 
     /// `apply e`.
@@ -337,13 +364,18 @@ impl Walker<'_, '_> {
                 show_expr(self, &goal, &el.expr)
             ))
         })?;
-        let mut goals = self.apply_expr(&goal, &el.expr, &ty)?;
+        let mut out = self.apply_expr(state, &goal, &el.expr, &ty)?;
+        if !el.holes.is_empty() || el.natural_holes != 0 || !el.placeholders.is_empty() {
+            out.proof = None;
+        }
+        let mut at = out.num_goals() - (state.num_goals() - 1);
         for (_, hole_ty, name) in &el.holes {
             let mut g = with_target(&goal, hole_ty.clone());
             set_tag(&mut g, name.clone());
-            goals.push(g);
+            out.goals.insert(at, g);
+            at += 1;
         }
-        Ok(replace_main(state, goals))
+        Ok(out)
     }
 
     /// `refine e`: the `?_` / `?x` holes of `e` are the new goals.
@@ -400,7 +432,13 @@ impl Walker<'_, '_> {
             set_tag(&mut g, tag);
             goals.push(g);
         }
-        Ok(replace_main(state, goals))
+        let rule = state
+            .proof
+            .as_ref()
+            .and_then(|_| super::proof::refine(&el, &goals));
+        let mut out = replace_main(state, goals);
+        out.record_proof(&goal, || rule);
+        Ok(out)
     }
 
     /// The inductive type the target of `goal` is an application of: its name, levels and the
@@ -455,10 +493,13 @@ impl Walker<'_, '_> {
             let Some(cty) = self.env.instantiate_const_type(&ctor, &levels) else {
                 continue;
             };
-            if let Ok(goals) =
-                self.apply_expr(&goal, &Expr::Const(ctor.clone(), levels.clone()), &cty)
-            {
-                return Ok(replace_main(state, goals));
+            if let Ok(out) = self.apply_expr(
+                state,
+                &goal,
+                &Expr::Const(ctor.clone(), levels.clone()),
+                &cty,
+            ) {
+                return Ok(out);
             }
         }
         Err(self.tactic_ex("constructor", &goal, "no applicable constructor found"))
@@ -485,8 +526,7 @@ impl Walker<'_, '_> {
             .env
             .instantiate_const_type(ctor, &levels)
             .ok_or_else(|| not_checked(format!("unknown constructor {ctor}")))?;
-        let goals = self.apply_expr(&goal, &Expr::Const(ctor.clone(), levels), &cty)?;
-        Ok(replace_main(state, goals))
+        self.apply_expr(state, &goal, &Expr::Const(ctor.clone(), levels), &cty)
     }
 
     /// `exists x, y`: Lean's `refine ⟨x, y, ?_⟩; try trivial`.
@@ -497,6 +537,7 @@ impl Walker<'_, '_> {
         call: &TacticCall,
     ) -> LeafResult {
         let mut goal = main_goal(state)?.clone();
+        let mut single = state.clone();
         for witness in terms(call) {
             let (levels, ctors) = self
                 .target_inductive("exists", &goal)
@@ -529,16 +570,24 @@ impl Walker<'_, '_> {
                 .elab_term(&goal, witness, Some(&expected), source_of(node))
                 .map_err(not_checked)?;
             sol.insert(slot.id, el.expr.clone());
-            let rest = self.new_goals(&goal, &metas, &sol);
-            let [next] = rest.as_slice() else {
+            single = self.new_goals(
+                &single,
+                &goal,
+                &Expr::Const(ctor.clone(), levels),
+                &metas,
+                &sol,
+            );
+            if !el.holes.is_empty() || el.natural_holes != 0 || !el.placeholders.is_empty() {
+                single.proof = None;
+            }
+            if single.num_goals() != state.num_goals() {
                 return Err(not_checked(
                     "exists: the constructor leaves more than one goal",
                 ));
-            };
-            goal = next.clone();
+            }
+            goal = main_goal(&single)?.clone();
         }
         // `try trivial`.
-        let single = replace_main(state, vec![goal.clone()]);
         for attempt in [Self::tac_assumption, Self::tac_rfl, Self::tac_true] {
             if let Ok(done) = attempt(self, &single) {
                 return Ok(done);
@@ -551,7 +600,16 @@ impl Walker<'_, '_> {
     pub(super) fn tac_true(&mut self, state: &TacticState) -> LeafResult {
         let goal = main_goal(state)?;
         match whnf(self.env, goal, &goal.target) {
-            Expr::Const(n, _) if n.to_string() == "True" => Ok(replace_main(state, Vec::new())),
+            Expr::Const(n, _) if n.to_string() == "True" => {
+                let mut out = replace_main(state, Vec::new());
+                out.record_proof(goal, || {
+                    Some(super::proof::Recipe::Term(Expr::Const(
+                        Name::str("True.intro"),
+                        vec![],
+                    )))
+                });
+                Ok(out)
+            }
             _ => Err(not_checked("the target is not True")),
         }
     }

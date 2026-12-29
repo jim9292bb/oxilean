@@ -299,7 +299,11 @@ impl Walker<'_, '_> {
             match self.rewrite_rule(&cur, node, rule, &location) {
                 Ok(mut next) => {
                     let before = cur.goals.clone();
+                    let old = main_goal(&next)?.mvar_id;
                     self.close_part(step, open, &before, &mut next.goals, index);
+                    if let Some(log) = &mut next.proof {
+                        log.rekey(old, next.goals[0].mvar_id);
+                    }
                     cur = next;
                 }
                 Err(e) => {
@@ -321,7 +325,9 @@ impl Walker<'_, '_> {
             );
             let goal = main_goal(&cur)?.clone();
             let mut next = if rfl_reducible(&goal.target) {
-                super::leaf_tactics::replace_main(&cur, Vec::new())
+                let mut out = super::leaf_tactics::replace_main(&cur, Vec::new());
+                out.record_proof(&goal, || super::proof::refl(&goal));
+                out
             } else {
                 cur.clone()
             };
@@ -391,6 +397,9 @@ impl Walker<'_, '_> {
             }
             let mut next = with_target(&goal, goal.target.clone());
             let mut any = false;
+            let mut motive_body = None;
+            let single_place = places.len() == 1;
+            let mut changed_hyp = None;
             for place in places {
                 let expr = match place {
                     None => next.target.clone(),
@@ -413,8 +422,13 @@ impl Walker<'_, '_> {
                 let replacement = apply_meta_assignments(&to, &sol);
                 let rewritten = beta_normalize(&instantiate(&abstracted, &replacement));
                 match place {
-                    None => next.target = rewritten,
+                    None => {
+                        next.target = rewritten;
+                        motive_body = Some(abstracted);
+                    }
                     Some(i) => {
+                        changed_hyp = Some(i);
+                        motive_body = Some(abstracted);
                         let name = next.hypotheses[i].0.clone();
                         next.hypotheses[i].1 = rewritten.clone();
                         if let Some(slot) =
@@ -438,9 +452,35 @@ impl Walker<'_, '_> {
                 set_tag(&mut g, tag);
                 side.push(g);
             }
+            let child = next.mvar_id;
+            let no_side = side.is_empty();
             let mut goals = vec![next];
             goals.extend(side);
-            Ok(super::leaf_tactics::replace_main(state, goals))
+            let mut out = super::leaf_tactics::replace_main(state, goals);
+            if out.proof.is_none() {
+                return Ok(out);
+            }
+            let rule_proof = (|| {
+                if !single_place || matches!(location, Location::All) || !no_side {
+                    return None;
+                }
+                super::proof::exact(&el)?;
+                let args = metas
+                    .iter()
+                    .map(|m| apply_meta_assignments(&Expr::FVar(FVarId(MVAR_OFFSET + m.id)), &sol))
+                    .collect::<Vec<_>>();
+                let h = el.expr.mk_app_many(&args);
+                let equality = apply_meta_assignments(&concl, &sol);
+                if let Some(i) = changed_hyp {
+                    let cast = transport(&equality, h, motive_body?, !rule.reverse)?;
+                    super::proof::rebind(&goal, out.focus()?, i, cast)
+                } else {
+                    let function = transport(&equality, h, motive_body?, rule.reverse)?;
+                    Some(super::proof::Recipe::Transport { function, child })
+                }
+            })();
+            out.record_proof(&goal, || rule_proof);
+            Ok(out)
         }
     }
 
@@ -477,4 +517,56 @@ fn rfl_reducible(target: &Expr) -> bool {
         }
         None => false,
     }
+}
+
+/// Rebuild the old target from the new one. Rewriting a to b needs
+/// transport in the opposite direction, from a proof of P b to P a.
+/// The abstraction is the one used by the actual rewrite, not a new search.
+fn transport(equality: &Expr, h: Expr, body: Expr, reverse: bool) -> Option<Expr> {
+    use oxilean_kernel::{BinderInfo, Name};
+    let (head, args) = equality.app_head_args();
+    let Expr::Const(n, levels) = head else {
+        return None;
+    };
+    if n.to_string() == "Iff" {
+        // Keep this axiom dependency explicit in the resulting proof.
+        use oxilean_kernel::Level;
+        let [a, b] = args.as_slice() else { return None };
+        let (a, b) = ((**a).clone(), (**b).clone());
+        let eq = Expr::Const(Name::str("Eq"), vec![Level::succ(Level::zero())]).mk_app_many(&[
+            Expr::Sort(Level::zero()),
+            a.clone(),
+            b.clone(),
+        ]);
+        let equality_proof = Expr::Const(Name::str("propext"), vec![]).mk_app_many(&[a, b, h]);
+        return transport(&eq, equality_proof, body, reverse);
+    }
+    if n.to_string() != "Eq" {
+        return None;
+    }
+    let [alpha, a, b] = args.as_slice() else {
+        return None;
+    };
+    let alpha = (**alpha).clone();
+    let motive = Expr::Lam(
+        BinderInfo::Default,
+        Name::str("x"),
+        Node::new(alpha.clone()),
+        Node::new(body),
+    );
+    let (source, dest, evidence) = if reverse {
+        ((**a).clone(), (**b).clone(), h)
+    } else {
+        let symm = Expr::Const(Name::str("Eq.symm"), levels.clone()).mk_app_many(&[
+            alpha.clone(),
+            (**a).clone(),
+            (**b).clone(),
+            h,
+        ]);
+        ((**b).clone(), (**a).clone(), symm)
+    };
+    Some(
+        Expr::Const(Name::str("Eq.subst"), levels.clone())
+            .mk_app_many(&[alpha, motive, source, dest, evidence]),
+    )
 }

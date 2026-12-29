@@ -583,6 +583,16 @@ impl Walker<'_, '_> {
         let index = find_hyp(&goal, &target)
             .ok_or_else(|| not_checked(format!("unknown identifier '{target}'")))?;
         let cases = self.case_split(&goal, index, true)?;
+        let mut recording;
+        let state = if state.proof.is_some() {
+            recording = state.clone();
+            recording.record_proof(&goal, || {
+                super::proof::eliminate(&goal, index, cases.iter().map(|c| &c.goal), false)
+            });
+            &recording
+        } else {
+            state
+        };
         let alts = super::leaf_alts::alternatives(call);
         let rest: Vec<Goal> = state.goals.iter().skip(1).cloned().collect();
         if alts.is_empty() {
@@ -636,7 +646,13 @@ impl Walker<'_, '_> {
                 .collect(),
             other => self.destruct(&g, index, &other, false)?,
         };
-        Ok(replace_main(state, goals))
+        let n = goals.len();
+        let mut result = replace_main(state, goals);
+        if result.proof.is_some() {
+            let rule = super::proof::eliminate(&goal, index, result.goals[..n].iter(), false);
+            result.record_proof(&goal, || rule);
+        }
+        Ok(result)
     }
 
     /// `obtain pat := e`.
@@ -658,7 +674,13 @@ impl Walker<'_, '_> {
         let start = toks[assign].span.end;
         let (g, index) = self.subject_from(&goal, node, &subject, (start, node.span.end))?;
         let goals = self.destruct(&g, index, &pat, false)?;
-        Ok(replace_main(state, goals))
+        let n = goals.len();
+        let mut result = replace_main(state, goals);
+        if result.proof.is_some() {
+            let rule = super::proof::eliminate(&goal, index, result.goals[..n].iter(), false);
+            result.record_proof(&goal, || rule);
+        }
+        Ok(result)
     }
 
     /// The local `rcases` / `obtain` takes apart: a hypothesis named by the subject tokens, or
