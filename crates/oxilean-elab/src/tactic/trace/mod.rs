@@ -39,6 +39,7 @@ mod leaf_cases;
 mod leaf_distinct;
 mod leaf_induction;
 mod leaf_intro;
+mod leaf_logic;
 mod leaf_misc;
 mod leaf_rw;
 pub mod leaf_tactics;

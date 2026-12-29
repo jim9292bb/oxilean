@@ -21,6 +21,8 @@
 //!   `Eq.symm`, `Eq.trans`, `Eq.subst`, `congrArg`, `congr`, `Ne.symm`, universe-polymorphic and
 //!   with proofs the kernel checks.
 
+pub(super) mod classical;
+
 use oxilean_kernel::{
     add_inductive_family, BinderInfo, Declaration, Environment, Expr, InductiveSpec, Level, Name,
     Node, ReducibilityHint,

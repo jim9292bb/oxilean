@@ -36,13 +36,24 @@ pub(super) struct Binder {
     ty: Expr,
 }
 
+impl Binder {
+    pub(super) fn last(goal: &Goal) -> Option<Self> {
+        let (name, ty) = goal.hypotheses.last()?;
+        Some(Self {
+            id: hyp_fvar(goal, goal.hypotheses.len() - 1)?,
+            name: name.clone(),
+            ty: ty.clone(),
+        })
+    }
+}
+
 #[derive(Debug)]
 pub(super) enum Recipe {
     Term(Expr),
     Eliminate {
         recursor: Expr,
         branches: Vec<(u64, Vec<Binder>)>,
-        major: FVarId,
+        major: Expr,
     },
     Transport {
         function: Expr,
@@ -119,7 +130,7 @@ impl Plan {
                     for (child, vars) in branches {
                         args.push(close(terms.remove(child)?, vars, None));
                     }
-                    args.push(Expr::FVar(*major));
+                    args.push(major.clone());
                     recursor.clone().mk_app_many(&args)
                 }
                 Recipe::Transport { function, child } => {
@@ -236,7 +247,7 @@ pub(super) fn eliminate<'a>(
     (branches.len() == arity.len()).then_some(Recipe::Eliminate {
         recursor,
         branches,
-        major,
+        major: Expr::FVar(major),
     })
 }
 
@@ -370,9 +381,10 @@ pub(super) fn after_leaf(
     };
     let name = call.name.as_str();
     // Some tactics only consume the leading term; never silently ignore an
-    // unimplemented suffix such as "apply f at h".
+    // unimplemented suffix. The forward form is dispatched separately.
     use oxilean_parse::TacticArg;
     let recognized = match name {
+        "apply" if super::leaf_logic::apply_at_args(call).is_some() => true,
         "apply" | "exact" => matches!(call.args.as_slice(), [TacticArg::Term(_)]),
         "refine" => {
             matches!(call.args.as_slice(), [TacticArg::Term(_)])
@@ -407,8 +419,9 @@ pub(super) fn after_leaf(
             }
         }),
         // These record their own recipes where elaborated terms are available.
-        "exact" | "assumption" | "apply" | "refine" | "constructor" | "left" | "right" | "rfl"
-        | "have" | "exists" | "rw" | "rewrite" | "cases" | "induction" | "rcases" | "obtain" => {}
+        "revert" | "symm" | "trans" | "by_cases" | "contradiction" | "exact" | "assumption"
+        | "apply" | "refine" | "constructor" | "left" | "right" | "rfl" | "have" | "exists"
+        | "rw" | "rewrite" | "cases" | "induction" | "rcases" | "obtain" => {}
         _ => after.proof = None,
     }
 }

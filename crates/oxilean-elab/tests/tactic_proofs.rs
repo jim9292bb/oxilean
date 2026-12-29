@@ -142,7 +142,7 @@ fn no_promotion_for_missing_invalid_admitted_or_unsupported_steps() {
         "theorem trial : False := by exact sorry",
         "theorem trial : True := by\n  have h : False := by sorry\n  exact True.intro",
         "theorem trial (P : Prop) : P := by exact ?_",
-        "theorem trial (P Q : Prop) (p : P) (f : P → Q) : Q := by apply f at p; assumption",
+        "theorem trial (P Q : Prop) (p : P) (f : P → Q) : Q := by apply f at p junk; assumption",
         "theorem trial (n : Nat) : n = n := by rfl junk",
         "theorem trial (P Q : Prop) (h : P ∨ Q) : Q ∨ P := by\n  cases h with\n  | inl p => right; exact p",
         "theorem trial (P Q : Prop) (h : P ∨ Q) : P := by\n  cases h with\n  | inl p => exact p\n  | inr q => exact q",

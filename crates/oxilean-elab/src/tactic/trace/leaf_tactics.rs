@@ -308,6 +308,11 @@ impl Walker<'_, '_> {
         step: Option<&StepCtx>,
     ) -> Option<LeafResult> {
         let with_terms = self.elab.available();
+        if with_terms && crate::admit::session::build_tactic_proofs() {
+            if let Some(result) = self.logic_tactic(state, node, call) {
+                return Some(result);
+            }
+        }
         let result = match call.name.as_str() {
             "intro" => self.tac_intro(state, node, call, step),
             "intros" => self.tac_intros(state, call),

@@ -46,6 +46,7 @@ mod kernel;
 mod pipeline;
 pub mod prelude;
 pub mod prelude_core;
+mod proof_export;
 mod recover;
 mod scopes;
 mod tactics;
@@ -70,10 +71,12 @@ pub use admitted::{
 };
 pub use decl_terms::{decl_terms, decl_terms_at, DeclTerms, TermsOutcome};
 pub use environment::{
-    environment, prelude_environment, register_std_helpers, EnvSetup, HelperFailures,
+    environment, prelude_environment, proof_environment, register_std_helpers, EnvSetup,
+    HelperFailures,
 };
 pub use kernel::pending_to_declaration;
 pub use pipeline::elaborate_source;
+pub use proof_export::{export_proof, ProofExport};
 pub use tactics::{steps_at_byte, unsupported_steps, TacticDiagnostic};
 pub use term::{
     accepted, command_label, declare, diagnostic_sentence, elaborate_term, status_sentence,

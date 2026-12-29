@@ -87,3 +87,20 @@ pub fn environment(setup: EnvSetup) -> (Environment, HelperFailures) {
         EnvSetup::Empty => (Environment::new(), Vec::new()),
     }
 }
+
+/// A fresh copy of the prelude extended by PSum, checked proofs of
+/// `Classical.em` and `Classical.not_not`, and the `not_not` alias.
+/// This does not change the default prelude or enable tactic reconstruction.
+pub fn proof_environment() -> Result<Environment, String> {
+    thread_local! {
+        static PROOF: OnceCell<Result<Environment, String>> = const { OnceCell::new() };
+    }
+    PROOF.with(|cell| {
+        cell.get_or_init(|| {
+            let mut env = prelude_environment()?;
+            super::prelude_core::classical::add_classical(&mut env)?;
+            Ok(env)
+        })
+        .clone()
+    })
+}
