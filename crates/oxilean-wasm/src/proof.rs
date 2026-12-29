@@ -204,15 +204,40 @@ fn verify(
             .steps
             .iter()
             .filter(|s| s.kind == StepKind::Tactic)
-            .map(|s| ProofStep {
-                name: s.name.clone(),
-                text: s.text.clone(),
-                line: s.span.line.saturating_sub(offset),
-                outer: outer_by.is_some_and(|by| s.parent == Some(by.id)),
-                goals: views(&s.goals_after),
-                before: s.goals_before.iter().map(|g| g.pretty.clone()).collect(),
-                after: s.goals_after.iter().map(|g| g.pretty.clone()).collect(),
-                error: s.error.as_ref().map(|e| e.message.clone()),
+            .map(|s| {
+                // A later failing rule rolls back the tactic. For the editor
+                // retain the intermediate goals of the last traced rule only.
+                // Verification below still rejects the entire submission.
+                let visible = if s.error.is_some()
+                    && matches!(s.name.as_str(), "rw" | "nth_rw" | "rewrite")
+                {
+                    trace
+                        .steps
+                        .iter()
+                        .rev()
+                        .find(|part| {
+                            part.parent == Some(s.id)
+                                && part.kind == StepKind::Part
+                                && part.name == "rule"
+                        })
+                        .unwrap_or(s)
+                } else {
+                    s
+                };
+                ProofStep {
+                    name: s.name.clone(),
+                    text: s.text.clone(),
+                    line: s.span.line.saturating_sub(offset),
+                    outer: outer_by.is_some_and(|by| s.parent == Some(by.id)),
+                    goals: views(&visible.goals_after),
+                    before: s.goals_before.iter().map(|g| g.pretty.clone()).collect(),
+                    after: visible
+                        .goals_after
+                        .iter()
+                        .map(|g| g.pretty.clone())
+                        .collect(),
+                    error: s.error.as_ref().map(|e| e.message.clone()),
+                }
             })
             .collect();
     }
@@ -289,6 +314,52 @@ mod tests {
             classical.proof.unwrap().axioms,
             ["Classical.choice", "propext"]
         );
+    }
+
+    #[test]
+    fn selected_occurrences_preserve_the_exact_motive_in_proof_terms() {
+        for (statement, script) in [
+            (
+                "(A B : Prop) (h : A ↔ B) : (A ∧ A) ↔ (A ∧ B)",
+                "nth_rw 2 [h]",
+            ),
+            (
+                "(A B : Prop) (h : A ↔ B) : (A ∧ A) ↔ (B ∧ B)",
+                "nth_rw 1 2 [h]",
+            ),
+            (
+                "(A B : Prop) : (¬¬A ∨ ¬¬B) ↔ (¬¬A ∨ B)",
+                "nth_rw 2 [not_not]",
+            ),
+            (
+                "(A B : Prop) (h : A ↔ B) (x : B ∧ B) : B ∧ A",
+                "nth_rw 2 [← h] at x\nassumption",
+            ),
+            (
+                "(A B C : Prop) (h : A ↔ B) (k : B ↔ C) : (A ∧ A) ↔ (A ∧ C)",
+                "nth_rw 2 [h]\nnth_rw 1 [k]",
+            ),
+        ] {
+            let result = check_tactic_proof(statement, script);
+            assert!(result.verified, "{script}: {result:?}");
+            assert!(!result.proof.unwrap().term.contains("sorry"));
+        }
+        for invalid in ["nth_rw [h]", "nth_rw n [h]", "nth_rw 0 [h]", "nth_rw 3 [h]"] {
+            let result = check_tactic_proof("(A B : Prop) (h : A ↔ B) : A ↔ B", invalid);
+            assert!(!result.verified && result.proof.is_none(), "{invalid}");
+            assert!(!result.diagnostics.is_empty(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn failed_rewrite_chain_exposes_only_its_intermediate_state() {
+        let result = check_tactic_proof(
+            "(A B C D : Prop) (h : C ↔ D) (k : A ↔ D) : B ↔ C",
+            "rw [h, k]",
+        );
+        assert!(!result.verified && result.proof.is_none());
+        assert!(result.steps[0].error.is_some());
+        assert_eq!(result.steps[0].goals[0].target, "B ↔ D", "{result:?}");
     }
 
     #[test]

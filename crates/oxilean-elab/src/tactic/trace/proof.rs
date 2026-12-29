@@ -421,7 +421,7 @@ pub(super) fn after_leaf(
         // These record their own recipes where elaborated terms are available.
         "revert" | "symm" | "trans" | "by_cases" | "contradiction" | "exact" | "assumption"
         | "apply" | "refine" | "constructor" | "left" | "right" | "rfl" | "have" | "exists"
-        | "rw" | "rewrite" | "cases" | "induction" | "rcases" | "obtain" => {}
+        | "rw" | "nth_rw" | "rewrite" | "cases" | "induction" | "rcases" | "obtain" => {}
         _ => after.proof = None,
     }
 }

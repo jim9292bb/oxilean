@@ -1335,7 +1335,8 @@ impl<'a, 'e> Walker<'a, 'e> {
                     .at
                     .clone()
                     .filter(|_| !faults::active(TraceFault::TermErrorAtStepRange));
-                let abort = at.is_some() && matches!(call.name.as_str(), "rw" | "rewrite" | "rwa");
+                let abort = at.is_some()
+                    && matches!(call.name.as_str(), "rw" | "nth_rw" | "rewrite" | "rwa");
                 // A `by` Lean cannot elaborate (cut by a comment that never ends) throws past
                 // `exceptionToSorry`: the tactic fails.
                 let sorried = at.is_some()

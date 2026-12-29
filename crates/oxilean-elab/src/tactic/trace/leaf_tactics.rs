@@ -52,6 +52,7 @@ pub const STRUCTURED: &[&str] = &[
     "rcases",
     "obtain",
     "rw",
+    "nth_rw",
     "rewrite",
 ];
 
@@ -338,7 +339,7 @@ impl Walker<'_, '_> {
             "induction" if with_terms => self.tac_induction(state, node, call, step),
             "rcases" if with_terms => self.tac_rcases(state, node, call),
             "obtain" if with_terms => self.tac_obtain(state, node, call),
-            "rw" if with_terms => self.tac_rewrite(state, node, call, true, step),
+            "rw" | "nth_rw" if with_terms => self.tac_rewrite(state, node, call, true, step),
             "rewrite" if with_terms => self.tac_rewrite(state, node, call, false, step),
             _ => {
                 debug_assert!(!STRUCTURED.contains(&call.name.as_str()) || !with_terms);

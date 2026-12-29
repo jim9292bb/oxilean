@@ -143,3 +143,14 @@ certifies a proof. The game may impose additional rules.
 
 Symmetry is supported both at the target and at a single independent
 hypothesis, e.g. `symm at h` when `h : A ↔ B`.
+
+`nth_rw 2 [h]` rewrites the second matching occurrence. Multiple indices
+and reverse rules also work, e.g. `nth_rw 1 3 [← h]`. Each rule starts
+counting at one. Skipping a match leaves unification variables open for
+the selected matches. As for `rw`, a successful proof uses a transport
+motive checked by the kernel.
+
+For a failing rewrite chain such as `rw [h₁, h₃]`, the editor receives the
+intermediate state reached before the failing rule. It can show the
+diagnostic and retry from the previous successful command. A partial
+rewrite never supplies a certificate.

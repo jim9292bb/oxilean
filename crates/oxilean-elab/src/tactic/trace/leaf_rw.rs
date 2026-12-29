@@ -4,7 +4,8 @@
 //!   fresh metavariables, must be an equation `a = b` or an `a ↔ b` (`←` rewrites right to left);
 //! - the first subterm of the target (pre-order, function before argument, as `kabstract` visits)
 //!   that unifies with the left side fixes the metavariables, and every occurrence of that
-//!   instance is replaced by the right side;
+//!   instance is replaced by the right side. For `nth_rw` only selected matches count,
+//!   with skipped unifications rolled back as in Lean.Meta.kabstract;
 //! - no occurrence is the error `Tactic `rewrite` failed: Did not find an occurrence of the
 //!   pattern`, with the pattern, the expression searched and the goal;
 //! - the metavariables of the rule the occurrence leaves open are new goals after the main one
@@ -98,7 +99,15 @@ fn same_head(a: &(Option<Expr>, usize), b: &(Option<Expr>, usize)) -> bool {
         }
 }
 
-/// `kabstract`: every occurrence of the first instance of `pattern` in `e` replaced by a bound
+/// Ordinals restart at one for each rule and location. An empty selection
+/// means an ordinary `rw` or `rewrite`, which acts on every matching occurrence.
+struct Occurrences<'a> {
+    selection: &'a [usize],
+    matches: usize,
+    found: bool,
+}
+
+/// `kabstract`: every selected occurrence of the first instance of `pattern` in `e` replaced by a bound
 /// variable (counted from `offset`); the metavariable solutions the instance fixed.
 fn kabstract(
     e: &Expr,
@@ -106,48 +115,53 @@ fn kabstract(
     key: &(Option<Expr>, usize),
     offset: u32,
     sol: &mut HashMap<u64, Expr>,
-    found: &mut bool,
+    occs: &mut Occurrences<'_>,
 ) -> Expr {
     if !has_loose(e, 0) && same_head(&head_index(e), key) {
         let mut trial = sol.clone();
-        let target = if *found {
+        let target = if occs.found {
             apply_meta_assignments(pattern, sol)
         } else {
             pattern.clone()
         };
         if unify_meta_aware(&target, e, &mut trial).is_ok() {
-            *sol = trial;
-            *found = true;
-            return Expr::BVar(offset);
+            occs.matches += 1;
+            if occs.selection.is_empty() || occs.selection.contains(&occs.matches) {
+                *sol = trial;
+                occs.found = true;
+                return Expr::BVar(offset);
+            }
+            // Do not commit trial assignments. A nested occurrence or a
+            // later match may instantiate the lemma differently.
         }
     }
     match e {
         Expr::App(f, a) => Expr::App(
-            Node::new(kabstract(f, pattern, key, offset, sol, found)),
-            Node::new(kabstract(a, pattern, key, offset, sol, found)),
+            Node::new(kabstract(f, pattern, key, offset, sol, occs)),
+            Node::new(kabstract(a, pattern, key, offset, sol, occs)),
         ),
         Expr::Lam(bi, n, t, b) => Expr::Lam(
             *bi,
             n.clone(),
-            Node::new(kabstract(t, pattern, key, offset, sol, found)),
-            Node::new(kabstract(b, pattern, key, offset + 1, sol, found)),
+            Node::new(kabstract(t, pattern, key, offset, sol, occs)),
+            Node::new(kabstract(b, pattern, key, offset + 1, sol, occs)),
         ),
         Expr::Pi(bi, n, t, b) => Expr::Pi(
             *bi,
             n.clone(),
-            Node::new(kabstract(t, pattern, key, offset, sol, found)),
-            Node::new(kabstract(b, pattern, key, offset + 1, sol, found)),
+            Node::new(kabstract(t, pattern, key, offset, sol, occs)),
+            Node::new(kabstract(b, pattern, key, offset + 1, sol, occs)),
         ),
         Expr::Let(n, t, v, b) => Expr::Let(
             n.clone(),
-            Node::new(kabstract(t, pattern, key, offset, sol, found)),
-            Node::new(kabstract(v, pattern, key, offset, sol, found)),
-            Node::new(kabstract(b, pattern, key, offset + 1, sol, found)),
+            Node::new(kabstract(t, pattern, key, offset, sol, occs)),
+            Node::new(kabstract(v, pattern, key, offset, sol, occs)),
+            Node::new(kabstract(b, pattern, key, offset + 1, sol, occs)),
         ),
         Expr::Proj(s, i, x) => Expr::Proj(
             s.clone(),
             *i,
-            Node::new(kabstract(x, pattern, key, offset, sol, found)),
+            Node::new(kabstract(x, pattern, key, offset, sol, occs)),
         ),
         other => other.clone(),
     }
@@ -166,13 +180,33 @@ fn sides(e: &Expr) -> Option<(Expr, Expr)> {
     }
 }
 
-/// The rules and the location of `rw` from its token arguments.
-fn parse_rw(call: &TacticCall) -> Result<(Vec<Rule>, Brackets, Location), LeafError> {
+/// The rules, optional occurrence selection and location of a rewrite.
+struct Rewrite {
+    rules: Vec<Rule>,
+    brackets: Brackets,
+    location: Location,
+    selection: Vec<usize>,
+}
+
+fn parse_rw(call: &TacticCall) -> Result<Rewrite, LeafError> {
     let toks = tokens(call);
     let open = toks
         .iter()
         .position(|t| t.value == "[")
         .ok_or_else(|| not_checked("rw: expected `[`"))?;
+    let mut selection = Vec::new();
+    if call.name == "nth_rw" {
+        for token in &toks[..open] {
+            let n = token
+                .value
+                .parse::<usize>()
+                .map_err(|_| not_checked("nth_rw: expected an occurrence number"))?;
+            selection.push(n);
+        }
+        if selection.is_empty() {
+            return Err(not_checked("nth_rw: expected an occurrence number"));
+        }
+    }
     let mut depth = 0i32;
     let mut close = None;
     let mut rules = Vec::new();
@@ -243,7 +277,12 @@ fn parse_rw(call: &TacticCall) -> Result<(Vec<Rule>, Brackets, Location), LeafEr
         },
         _ => return Err(not_checked("rw: unexpected tokens after the rules")),
     };
-    Ok((out, brackets, location))
+    Ok(Rewrite {
+        rules: out,
+        brackets,
+        location,
+        selection,
+    })
 }
 
 impl Walker<'_, '_> {
@@ -262,7 +301,12 @@ impl Walker<'_, '_> {
         close_rfl: bool,
         step: Option<&StepCtx>,
     ) -> LeafResult {
-        let (rules, brackets, location) = parse_rw(call)?;
+        let Rewrite {
+            rules,
+            brackets,
+            location,
+            selection,
+        } = parse_rw(call)?;
         let mut index = 0;
         if !close_rfl {
             let span = sub_span(node, node.span.start, brackets.open.1);
@@ -282,7 +326,7 @@ impl Walker<'_, '_> {
         let dropped = super::faults::active(super::faults::TraceFault::RwRulePartsDropped);
         for rule in &rules {
             if dropped {
-                cur = self.rewrite_rule(&cur, node, rule, &location)?;
+                cur = self.rewrite_rule(&cur, node, rule, &location, &selection)?;
                 index += 1;
                 continue;
             }
@@ -296,7 +340,7 @@ impl Walker<'_, '_> {
                 &cur.goals,
                 Some(index),
             );
-            match self.rewrite_rule(&cur, node, rule, &location) {
+            match self.rewrite_rule(&cur, node, rule, &location, &selection) {
                 Ok(mut next) => {
                     let before = cur.goals.clone();
                     let old = main_goal(&next)?.mvar_id;
@@ -346,6 +390,7 @@ impl Walker<'_, '_> {
         node: &TacticNode,
         rule: &Rule,
         location: &Location,
+        selection: &[usize],
     ) -> LeafResult {
         let goal = main_goal(state)?.clone();
         let mut side: Vec<Goal> = Vec::new();
@@ -405,9 +450,13 @@ impl Walker<'_, '_> {
                     None => next.target.clone(),
                     Some(i) => next.hypotheses[i].1.clone(),
                 };
-                let mut found = false;
-                let abstracted = kabstract(&expr, &from, &key, 0, &mut sol, &mut found);
-                if !found {
+                let mut occs = Occurrences {
+                    selection,
+                    matches: 0,
+                    found: false,
+                };
+                let abstracted = kabstract(&expr, &from, &key, 0, &mut sol, &mut occs);
+                if !occs.found {
                     if matches!(location, Location::All) {
                         continue;
                     }
