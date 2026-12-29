@@ -66,6 +66,15 @@ impl Walker<'_, '_> {
             }
             "revert" => self.tac_revert(state, call),
             "symm" if call.args.is_empty() => self.tac_relation(state, node, call, false),
+            "symm" => {
+                let [TacticArg::Token(at), TacticArg::Token(h)] = call.args.as_slice() else {
+                    return None;
+                };
+                if at.value != "at" {
+                    return None;
+                }
+                self.tac_symm_at(state, &h.value)
+            }
             "trans" => self.tac_relation(state, node, call, true),
             "by_cases" => self.tac_by_cases(state, node, call),
             "contradiction" if call.args.is_empty() => self.tac_contradiction(state),
@@ -144,21 +153,76 @@ impl Walker<'_, '_> {
             )));
         }
         let result = instantiate(&body, &Expr::FVar(id));
+        self.replace_local(
+            state,
+            i,
+            id,
+            result,
+            function.mk_app_many(&[Expr::FVar(id)]),
+        )
+    }
+
+    /// Replace an independent local by a proof computed in the old context.
+    fn replace_local(
+        &mut self,
+        state: &TacticState,
+        i: usize,
+        id: FVarId,
+        result: Expr,
+        value: Expr,
+    ) -> LeafResult {
+        let goal = main_goal(state)?;
         if result.free_vars().contains(&id) || goal.target.free_vars().contains(&id) {
-            return Err(not_checked("apply at: cannot clear a dependent local"));
+            return Err(not_checked("cannot clear a dependent local"));
         }
         let mut child = with_target(goal, goal.target.clone());
         remove_hyp_at(&mut child, i);
-        child.add_local(Name::str(h), self.elab.fresh_fvar(), result);
+        child.add_local(goal.hypotheses[i].0.clone(), self.elab.fresh_fvar(), result);
         let mut out = replace_main(state, vec![child]);
         let g = main_goal(&out)?;
         let rule = Binder::last(g).map(|var| Recipe::Bind {
             child: g.mvar_id,
             vars: vec![var],
-            value: Some(function.mk_app_many(&[Expr::FVar(id)])),
+            value: Some(value),
         });
         out.record_proof(goal, || rule);
         Ok(out)
+    }
+
+    fn tac_symm_at(&mut self, state: &TacticState, name: &str) -> LeafResult {
+        let goal = main_goal(state)?;
+        let (i, id) = independent_local(goal, name)?;
+        let (head, args) = goal.hypotheses[i].1.app_head_args();
+        let Expr::Const(relation, levels) = head else {
+            return Err(not_checked("symm at: expected an equality or iff"));
+        };
+        let h = Expr::FVar(id);
+        let (target, proof) = match (relation.to_string().as_str(), args.as_slice()) {
+            ("Iff", [a, b]) => (
+                app("Iff", &[(**b).clone(), (**a).clone()]),
+                app(
+                    "Iff.intro",
+                    &[
+                        (**b).clone(),
+                        (**a).clone(),
+                        app("Iff.mpr", &[(**a).clone(), (**b).clone(), h.clone()]),
+                        app("Iff.mp", &[(**a).clone(), (**b).clone(), h]),
+                    ],
+                ),
+            ),
+            ("Eq", [ty, a, b]) => (
+                head.clone()
+                    .mk_app_many(&[(**ty).clone(), (**b).clone(), (**a).clone()]),
+                Expr::Const(Name::str("Eq.symm"), levels.clone()).mk_app_many(&[
+                    (**ty).clone(),
+                    (**a).clone(),
+                    (**b).clone(),
+                    h,
+                ]),
+            ),
+            _ => return Err(not_checked("symm at: expected an equality or iff")),
+        };
+        self.replace_local(state, i, id, target, proof)
     }
 
     /// Symmetry and explicit-middle transitivity for equality and iff.
