@@ -56,6 +56,23 @@ export interface WarningInfo {
     column: number | undefined;
 }
 
+/** Rechecked proof of the host's statement, if one was constructed. */
+export interface TacticProofResult {
+    verified: boolean;
+    proof: { ty: string; term: string; axioms: string[] } | undefined;
+    diagnostics: string[];
+    steps: ProofStep[];
+}
+
+export interface ProofStep {
+    name: string;
+    text: string;
+    line: number;
+    before: string[];
+    after: string[];
+    error: string | undefined;
+}
+
 /** Result of `repl`. */
 export interface ReplResult {
     output: string;
@@ -246,6 +263,16 @@ impl WasmOxiLean {
 #[wasm_bindgen(js_name = "checkSource", unchecked_return_type = "CheckResult")]
 pub fn check_source(source: &str) -> Result<JsValue, JsError> {
     let result = crate::api::check_source(source);
+    serde_wasm_bindgen::to_value(&result).map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// Check a tactic script against a separate, fixed theorem signature.
+#[wasm_bindgen(
+    js_name = "checkTacticProof",
+    unchecked_return_type = "TacticProofResult"
+)]
+pub fn check_tactic_proof(statement: &str, script: &str) -> Result<JsValue, JsError> {
+    let result = crate::proof::check_tactic_proof(statement, script);
     serde_wasm_bindgen::to_value(&result).map_err(|e| JsError::new(&e.to_string()))
 }
 

@@ -10,7 +10,10 @@
 
 The npm package is published as [`@cooljapan/oxilean`](https://www.npmjs.com/package/@cooljapan/oxilean).
 
-66 tests passing -- full integration with the kernel/parse/elab pipeline.
+This fork adds [`checkTacticProof(statement, script)`](../../tools/implis/README.md)
+in a local build. It returns a `verified` flag, the checked term and its type
+on success, transitive axiom names, diagnostics and per-step goals. The
+published npm package has its own API and release cycle.
 
 Part of the [OxiLean](https://github.com/cool-japan/oxilean) project -- a Lean-compatible theorem prover implemented in pure Rust.
 
@@ -26,6 +29,7 @@ npm install @cooljapan/oxilean
 |--------|-------------|
 | `api` | Core OxiLean API (platform-independent logic) |
 | `types` | Value types, result structs, and conversion helpers |
+| `proof` | Verify one tactic script against a host-supplied theorem signature |
 | `error` | WASM-compatible error type |
 | `wasm_api` | `#[wasm_bindgen]` entry points for JavaScript *(requires `wasm` feature)* |
 

@@ -10,6 +10,7 @@ pub mod api;
 mod equiv_record;
 pub mod error;
 pub mod incremental;
+pub mod proof;
 pub mod share;
 pub mod types;
 
