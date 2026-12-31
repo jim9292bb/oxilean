@@ -424,10 +424,24 @@ mod tests {
         assert!(!proof.term.contains("sorry"));
         let classical = check_tactic_proof("{P : Prop} : ¬¬P ↔ P", "rw [not_not]");
         assert!(classical.verified, "{classical:?}");
-        assert_eq!(
-            classical.proof.unwrap().axioms,
-            ["Classical.choice", "propext"]
+        let exported = classical.proof.unwrap();
+        assert_eq!(exported.axioms, ["Classical.choice", "propext"]);
+        assert!(!exported.term.contains("not_not"));
+        assert!(!exported.term.contains("Classical.em"));
+        assert!(exported.term.contains("@Classical.choice"));
+    }
+
+    #[test]
+    fn repeated_case_splits_share_one_excluded_middle_proof() {
+        let result = check_tactic_proof(
+            "(P Q : Prop) : (P ∨ ¬P) ∧ (Q ∨ ¬Q)",
+            "constructor\n· by_cases P\n  · left; assumption\n  · right; assumption\n· by_cases Q\n  · left; assumption\n  · right; assumption",
         );
+        assert!(result.verified, "{result:?}");
+        let proof = result.proof.unwrap();
+        assert_eq!(proof.axioms, ["Classical.choice", "propext"]);
+        assert!(!proof.term.contains("Classical.em"));
+        assert_eq!(proof.term.matches("(let ").count(), 1);
     }
 
     #[test]
@@ -448,6 +462,8 @@ mod tests {
         assert!(result.verified, "{result:?}");
         let proof = result.proof.unwrap();
         assert!(!proof.term.contains("imp_iff_or_not"));
+        assert!(proof.term.starts_with("@(let "));
+        assert!(!proof.term.contains("Classical.em"));
         assert!(!proof.term.contains("sorry"));
         assert_eq!(proof.axioms, ["Classical.choice", "propext"]);
     }

@@ -46,22 +46,27 @@ pub fn export_proof(env: &Environment, ty: &Expr, term: &Expr) -> Result<ProofEx
         .check(ty, &Expr::Sort(Level::zero()))
         .map_err(|e| e.to_string())?;
     checker.check(term, ty).map_err(|e| e.to_string())?;
-    // Inline checked definitions that do not exist in Lean Init. They can
-    // occur in a binder type as well as in a proof. Recheck both after expansion.
+    // Inline checked definitions that do not exist in Lean Init and the
+    // local not_not alias. Recheck binder types as well as proof bodies.
     use super::prelude_core::nat_order;
     let expand = |e: &Expr| {
-        replace_expr(e, &mut |sub, _| match sub {
+        let expanded = replace_expr(e, &mut |sub, _| match sub {
             Expr::Const(name, levels)
                 if levels.is_empty()
                     && matches!(
                         name.to_string().as_str(),
-                        "imp_iff_or_not" | nat_order::GT | nat_order::GE
+                        "imp_iff_or_not" | "not_not" | nat_order::GT | nat_order::GE
                     ) =>
             {
                 env.find(name).and_then(|info| info.value()).cloned()
             }
             _ => None,
-        })
+        });
+        if axioms.contains("Classical.choice") {
+            share_classical_proofs(env, expanded)
+        } else {
+            expanded
+        }
     };
     let expanded_ty = expand(ty);
     let expanded_term = expand(term);
@@ -82,6 +87,32 @@ pub fn export_proof(env: &Environment, ty: &Expr, term: &Expr) -> Result<ProofEx
         term: render(&expanded_term)?,
         axioms: axioms.into_iter().collect(),
     })
+}
+
+/// Lean Init proves `Classical.em` via function extensionality, so simply
+/// printing its name adds `Quot.sound` on replay. Carry our checked proof
+/// instead, once per expression. Bind dependents first, so the outer binding
+/// also replaces the use of excluded middle inside double negation.
+fn share_classical_proofs(env: &Environment, mut expr: Expr) -> Expr {
+    for key in ["Classical.not_not", "Classical.em"] {
+        let name = Name::str(key);
+        let Some(info) = env.find(&name) else {
+            continue;
+        };
+        let Some(value) = info.value() else { continue };
+        let mut used = false;
+        let body = replace_expr(&expr, &mut |e, depth| match e {
+            Expr::Const(n, levels) if levels.is_empty() && *n == name => {
+                used = true;
+                Some(Expr::BVar(depth))
+            }
+            _ => None,
+        });
+        if used {
+            expr = oxilean_kernel::expr::mk_let(name, info.ty().clone(), value.clone(), body);
+        }
+    }
+    expr
 }
 
 fn lean(e: &Expr, depth: u32) -> Option<String> {
@@ -110,7 +141,12 @@ fn lean(e: &Expr, depth: u32) -> Option<String> {
         }
         Expr::App(..) => {
             let (head, args) = e.app_head_args();
-            let mut terms = vec![sub(head)?];
+            // Locally shared theorems may have implicit parameters too.
+            let mut function = sub(head)?;
+            if matches!(head, Expr::BVar(_)) {
+                function.insert(0, '@');
+            }
+            let mut terms = vec![function];
             for a in args {
                 terms.push(sub(a)?);
             }
@@ -131,8 +167,10 @@ fn lean(e: &Expr, depth: u32) -> Option<String> {
                 format!("(∀ {binder}, {body})")
             }
         }
+        // The body can begin with implicit lambdas. Prevent Lean from
+        // inserting them again before elaborating the enclosing let.
         Expr::Let(_, ty, val, body) => format!(
-            "(let v{depth} : {} := {}; {})",
+            "@(let v{depth} : {} := {}; {})",
             sub(ty)?,
             sub(val)?,
             lean(body, depth + 1)?
