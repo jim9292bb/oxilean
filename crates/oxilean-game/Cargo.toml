@@ -1,0 +1,22 @@
+[package]
+name = "oxilean-game"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Kernel-checked proof composition against compiled Lean libraries"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+oxilean-kernel = { workspace = true }
+oxilean-export = { workspace = true }
+wasm-bindgen = { workspace = true }
+
+[lints]
+workspace = true
