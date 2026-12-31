@@ -357,6 +357,15 @@ impl Reader {
                 }
             }
         };
+        self.append_expr(rec, pos)
+    }
+
+    #[cfg(feature = "compact")]
+    pub(super) fn next_expr(&self, pos: Position) -> ExportResult<u32> {
+        idx32(self.store.exprs.len(), pos, "expr")
+    }
+
+    pub(super) fn append_expr(&mut self, rec: ExprRec, pos: Position) -> ExportResult<()> {
         self.store
             .push_expr(rec)
             .map_err(|e| ExportError::malformed(pos, e))?;

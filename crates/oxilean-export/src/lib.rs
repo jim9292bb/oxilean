@@ -92,6 +92,8 @@ pub use header::{
 };
 pub use kernel_records::{decl_from_env, KernelRecords};
 pub use model::{ExportDecl, InductiveBundle, Meta, OversizedVal};
+#[cfg(feature = "compact")]
+pub use reader::compact::{read_compact, COMPACT_MAGIC};
 pub use reader::{
     read, read_header, read_records, read_str, read_streaming, read_streaming_records,
     read_with_limits, DeclSpan, ExportFile, Limits, ReadStats, BUDGET_FEATURE,

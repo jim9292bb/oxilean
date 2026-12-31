@@ -115,3 +115,86 @@ fn a_rule_with_a_lying_type_is_not_a_proof() -> Result<(), String> {
     assert!(lib.certify(7, term).is_err());
     Ok(())
 }
+
+fn compact_module() -> Vec<u8> {
+    let mut bytes = oxilean_export::COMPACT_MAGIC.to_vec();
+    let start = MODULE.find(r#"{"ie":3,"#).expect("first binder");
+    let end = MODULE.find(r#"{"thm":"#).expect("first declaration");
+    bytes.extend_from_slice(&MODULE.as_bytes()[..start]);
+    // i3..8 above. Each child is a distance to an earlier record.
+    bytes.extend_from_slice(&[
+        5, 6, 2, 1, 5, 5, 4, 1, 1, 6, 4, 4, 1, 5, 6, 1, 5, 6, 3, 3, 1, 6, 4, 7,
+    ]);
+    bytes.extend_from_slice(&MODULE.as_bytes()[end..]);
+    bytes.extend_from_slice(&[0, 3, 9]); // i9: app 6 0
+    bytes
+}
+
+#[test]
+fn compact_transport_preserves_the_export_and_certificate() -> Result<(), String> {
+    use oxilean_export::{read_compact, read_streaming, Limits};
+    let mut plain = MODULE.as_bytes().to_vec();
+    plain.extend_from_slice(b"{\"ie\":9,\"app\":{\"fn\":6,\"arg\":0}}\n");
+    let mut packed = compact_module();
+    // Include a multi-byte backwards reference and all eight binder tags.
+    for index in 10..=128 {
+        let line = format!("{{\"ie\":{index},\"bvar\":0}}\n");
+        packed.extend_from_slice(line.as_bytes());
+        plain.extend_from_slice(line.as_bytes());
+    }
+    let kinds = ["default", "implicit", "strictImplicit", "instImplicit"];
+    for tag in 1..=8u8 {
+        let i = 128 + tag;
+        let kind = kinds[usize::from((tag - 1) % 4)];
+        let op = if tag <= 4 { "lam" } else { "forallE" };
+        let line = format!(
+            "{{\"ie\":{i},\"{op}\":{{\"binderInfo\":\"{kind}\",\"name\":6,\"type\":0,\"body\":1}}}}\n"
+        );
+        plain.extend_from_slice(line.as_bytes());
+        packed.extend_from_slice(&[tag, 6, i, 1, i - 1, 1]);
+    }
+    let stats =
+        read_streaming(&plain[..], Limits::default(), |_| Ok(())).map_err(|e| e.to_string())?;
+    let other = read_compact(&packed, Limits::default(), |_| Ok(())).map_err(|e| e.to_string())?;
+    assert_eq!(stats, other);
+    assert!(read_streaming(&packed[..], Limits::default(), |_| Ok(())).is_err());
+    assert!(read_compact(&plain, Limits::default(), |_| Ok(())).is_err());
+    let limited = Limits {
+        materialize_budget: 1,
+        ..Limits::default()
+    };
+    assert!(read_compact(&packed, limited, |_| Ok(())).is_err());
+    let prove = |data: &[u8]| -> Result<String, String> {
+        let mut lib = ProofLibrary::new(data)?;
+        assert!(lib.audit(4)? && lib.audit(82)?);
+        let arg = lib.apply(4, &[])?;
+        let term = lib.apply(82, &[arg])?;
+        lib.certify(7, term)
+    };
+    assert_eq!(prove(&plain)?, prove(&packed)?);
+    Ok(())
+}
+
+#[test]
+fn compact_transport_rejects_malformed_records_and_untrusted_axioms() {
+    use oxilean_export::COMPACT_MAGIC;
+    let packed = compact_module();
+    for suffix in [
+        &[0u8][..],                      // truncated application
+        &[0, 0, 1],                      // self-reference
+        &[0, 11, 1],                     // reference before the start of the pool
+        &[1, 8, 1, 1],                   // missing binder name
+        &[9, 1, 1, 1],                   // unknown record
+        &[0, 128, 0, 1],                 // non-canonical varint
+        &[0, 255, 255, 255, 255, 16, 1], // not a u32
+        b"{\"ie\":10,\"bvar\":0}",       // missing newline
+        b"{\"axiom\":{\"isUnsafe\":false,\"levelParams\":[],\"name\":6,\"type\":4}}\n",
+    ] {
+        let mut bad = packed.clone();
+        bad.extend_from_slice(suffix);
+        assert!(ProofLibrary::new(&bad).is_err(), "{suffix:?}");
+    }
+    assert!(ProofLibrary::new(COMPACT_MAGIC).is_err());
+    assert!(ProofLibrary::new(&[COMPACT_MAGIC, &[0, 1, 1]].concat()).is_err());
+    assert!(ProofLibrary::new(&packed[..packed.len() - 1]).is_err());
+}

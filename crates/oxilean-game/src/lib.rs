@@ -8,7 +8,7 @@
 
 mod arena;
 mod certificate;
-use oxilean_export::{read_streaming, ExportDecl, Limits};
+use oxilean_export::{read_compact, read_streaming, ExportDecl, Limits, COMPACT_MAGIC};
 use oxilean_kernel::{fuel, ConstantInfo, Environment, Expr, TheoremVal, TypeChecker};
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -119,12 +119,17 @@ impl ProofLibrary {
             meta: None,
         };
         let mut result = Ok(());
-        let (meta, _) = read_streaming(Cursor::new(data), Limits::default(), |decl| {
+        let install = |decl| {
             if result.is_ok() {
                 result = lib.import(decl);
             }
             Ok(())
-        })
+        };
+        let (meta, _) = if data.starts_with(COMPACT_MAGIC) {
+            read_compact(data, Limits::default(), install)
+        } else {
+            read_streaming(Cursor::new(data), Limits::default(), install)
+        }
         .map_err(|e| e.to_string())?;
         result?;
         lib.meta = Some(meta);

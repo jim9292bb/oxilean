@@ -23,6 +23,8 @@
 //!   declaration naming the records it came from ([`DeclSpan`]).
 //! * [`read_records`]: records only, no kernel term built.
 
+#[cfg(feature = "compact")]
+pub mod compact;
 mod parse;
 
 use std::io::BufRead;

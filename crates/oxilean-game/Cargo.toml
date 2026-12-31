@@ -15,7 +15,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 oxilean-kernel = { workspace = true }
-oxilean-export = { workspace = true }
+oxilean-export = { workspace = true, features = ["compact"] }
 wasm-bindgen = { workspace = true }
 
 [lints]

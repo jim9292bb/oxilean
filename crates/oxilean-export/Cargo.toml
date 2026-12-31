@@ -19,6 +19,8 @@ oxilean-kernel = { workspace = true }
 
 [features]
 default = []
+# Browser module wire encoding. Does not alter the ordinary NDJSON reader.
+compact = []
 # Build the kernel so that it tracks the depth of its terms and can enforce a
 # limit on it (`oxilean_kernel::fuel::set_term_depth_limit`); see the
 # kernel's feature of the same name.
